@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { Translate } from './workspace';
 import { ClientCalendarEvent } from './client-calendar-event';
@@ -11,7 +11,7 @@ type Appointment = {
   startAt: string;
   endAt: string;
   status: string;
-  offer: { lawyer: { user: { name: string } } };
+  offer: { name: string; nameEn: string; lawyer: { user: { name: string } } };
 };
 
 type CalendarProps = {
@@ -23,11 +23,13 @@ type CalendarProps = {
 };
 
 type LocalTime = { date: string; minute: number };
-type Segment = { record: Appointment; start: number; end: number; lane: number; lanes: number };
+type Segment = { record: Appointment; start: number; end: number };
+type PositionedSegment = Segment & { key: string; top: number; minHeight: number; height: number };
 type CalendarView = 'day' | 'week' | 'month';
 
 const hourHeight = 64;
 const minimumCardHeight = 46;
+const cardGap = 3;
 const minuteHeight = hourHeight / 60;
 const minutesPerDay = 1440;
 const zone = 'Europe/Kyiv';
@@ -60,27 +62,16 @@ function monthAt(date: string, offset: number) {
   return keyFor(target);
 }
 
-function arrange(events: Segment[]) {
-  events.sort((left, right) => left.start - right.start || right.end - left.end || left.record.id - right.record.id);
-  let groupStart = 0;
-  let groupEnd = 0;
-  let laneEnds: number[] = [];
-  for (const [index, event] of events.entries()) {
-    if (event.start >= groupEnd) {
-      for (let item = groupStart; item < index; item++) events[item].lanes = laneEnds.length;
-      groupStart = index;
-      groupEnd = 0;
-      laneEnds = [];
-    }
-
-    const visualEnd = Math.max(event.end, event.start + minimumCardHeight / minuteHeight);
-    const freeLane = laneEnds.findIndex(end => end <= event.start);
-    event.lane = freeLane === -1 ? laneEnds.length : freeLane;
-    laneEnds[event.lane] = visualEnd;
-    groupEnd = Math.max(groupEnd, visualEnd);
-  }
-  for (let item = groupStart; item < events.length; item++) events[item].lanes = laneEnds.length;
-  return events;
+function arrange(day: string, events: Segment[], heights: Record<string, number>): PositionedSegment[] {
+  let nextTop = 0;
+  return events.map(event => {
+    const key = day + ':' + event.record.id;
+    const minHeight = Math.max(minimumCardHeight, (event.end - event.start) * minuteHeight - 2);
+    const height = Math.max(minHeight, heights[key] ?? 0);
+    const top = Math.max(event.start * minuteHeight, nextTop);
+    nextTop = top + height + cardGap;
+    return { ...event, key, top, minHeight, height };
+  });
 }
 
 export function ClientCalendar({ records, t, status, open, selectedId }: CalendarProps) {
@@ -90,6 +81,10 @@ export function ClientCalendar({ records, t, status, open, selectedId }: Calenda
   const [activeDay, setActiveDay] = useState(today);
   const [view, setView] = useState<CalendarView>('week');
   const [activePreview, setActivePreview] = useState<CalendarPreview>(null);
+  const [cardHeights, setCardHeights] = useState<Record<string, number>>({});
+  const updateCardHeight = useCallback((key: string, height: number) => {
+    setCardHeights(previous => previous[key] === height ? previous : { ...previous, [key]: height });
+  }, []);
   const heading = useRef<HTMLHeadingElement>(null);
   const weekViewport = useRef<HTMLDivElement>(null);
   const dayViewport = useRef<HTMLDivElement>(null);
@@ -161,8 +156,8 @@ export function ClientCalendar({ records, t, status, open, selectedId }: Calenda
       if (key < from.date || key > to.date) return [];
       const start = key === from.date ? from.minute : 0;
       const end = key === to.date ? to.minute : minutesPerDay;
-      return end > start ? [{ record, start, end, lane: 0, lanes: 1 }] : [];
-    });
+      return end > start ? [{ record, start, end }] : [];
+    }).sort((left, right) => left.start - right.start || right.end - left.end || left.record.id - right.record.id);
   }
 
   function changePeriod(offset: number) {
@@ -175,22 +170,28 @@ export function ClientCalendar({ records, t, status, open, selectedId }: Calenda
     requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
   }
 
-  function renderEvent({ record, start, end }: Segment, day: string, style?: CSSProperties) {
-    return <ClientCalendarEvent key={record.id} consultation={t('Консультація', 'Consultation')}
+  function renderEvent({ record, start, end }: Segment, day: string, position?: PositionedSegment) {
+    return <ClientCalendarEvent key={record.id} consultation={t(record.offer.name, record.offer.nameEn)}
       lawyer={record.offer.lawyer.user.name} startTime={clock(start)} timeRange={`${clock(start)}–${clock(end)}`}
       status={record.status} statusLabel={status(record.status)} selected={selectedId === record.id}
       activePreview={activePreview} setActivePreview={setActivePreview}
-      compact={!style} style={style} onOpen={() => { setActiveDay(day); open(record.id); }} />;
+      compact={!position}
+      style={position ? { top: length(position.top), minHeight: length(position.minHeight) } : undefined}
+      layoutKey={position?.key} onHeight={updateCardHeight}
+      onOpen={() => { setActiveDay(day); open(record.id); }} />;
   }
 
   const visibleDays = view === 'week' ? days : view === 'day' ? [activeDate] : [];
   const showsCurrentTime = visibleDays.some(day => keyFor(day) === today);
   const currentTimeTop = length(now.minute * minuteHeight);
-  const segmentsByDay = visibleDays.map(day => arrange(eventsOn(keyFor(day))));
+  const segmentsByDay = visibleDays.map(date => {
+    const day = keyFor(date);
+    return arrange(day, eventsOn(day), cardHeights);
+  });
   const segments = segmentsByDay.flat();
   const hours = Array.from({ length: 25 }, (_, hour) => hour);
   const plotHeight = Math.max(24 * hourHeight + 28,
-    ...segments.map(event => event.start * minuteHeight + minimumCardHeight + 4));
+    ...segments.map(event => event.top + event.height + cardGap));
   const boardStyle = {
     '--client-calendar-hour': length(hourHeight),
     '--client-calendar-height': length(plotHeight),
@@ -241,7 +242,7 @@ export function ClientCalendar({ records, t, status, open, selectedId }: Calenda
     {view === 'month' ? <div className="client-calendar-viewport" role="region"
       aria-label={t('Сітка місяця', 'Month grid')} tabIndex={0}>
       <ClientCalendarMonth activeDay={activeDay} today={today} t={t} openDay={showDay}
-      eventsForDate={day => eventsOn(day).sort((left, right) => left.start - right.start).map(event => ({
+      eventsForDate={day => eventsOn(day).map(event => ({
         id: event.record.id, status: event.record.status, element: renderEvent(event, day),
       }))} /></div> :
     <div className={`client-calendar-viewport client-calendar-viewport--${view}`} ref={view === 'week' ? weekViewport : dayViewport}
@@ -265,12 +266,7 @@ export function ClientCalendar({ records, t, status, open, selectedId }: Calenda
           </button></h3>}
           <div className="client-calendar-plot">
             {view === 'day' && events.length === 0 && <p className="client-calendar-empty">{t('Записів немає', 'No bookings')}</p>}
-            {events.map(event => renderEvent(event, key, {
-              top: length(event.start * minuteHeight),
-              height: length(Math.max(minimumCardHeight, (event.end - event.start) * minuteHeight - 2)),
-              insetInlineStart: `calc(${event.lane / event.lanes * 100}% + 3px)`,
-              insetInlineEnd: `calc(${(event.lanes - event.lane - 1) / event.lanes * 100}% + 3px)`,
-            }))}
+            {events.map(event => renderEvent(event, key, event))}
             {showsCurrentTime && <div className="client-calendar-now" style={{ top: currentTimeTop }}
               aria-hidden={key !== today ? true : undefined}>
               {key === today && <>

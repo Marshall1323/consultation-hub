@@ -10,8 +10,8 @@ export async function user(raw?: string) {
   if (!token) return null;
   const session = await db.session.findUnique({ where: { tokenHash: tokenHash(token) }, include: { user: true } });
   if (!session || session.expiresAt.getTime() <= Date.now() || session.user.blocked) return null;
-  const { id, name, role } = session.user;
-  return { id, name, role };
+  const { id, name, role, avatarUrl } = session.user;
+  return { id, name, role, avatarUrl };
 }
 
 export async function requireUser(raw?: string, role?: Role) {

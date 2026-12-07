@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
-import './workspaces.css';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import { Avatar } from './avatar';
+import { consultationLanguageLabels, localized } from './directory-labels';
+import { consultationLanguages } from '../consultation-languages';
 
 export type Translate = (uk: string, en: string) => string;
 export type Api = <T>(path: string, data?: object) => Promise<T>;
@@ -12,16 +14,16 @@ type Review = {
   id: number; status: string; category: Category; user?: Person; lawyer?: { user: Person };
   name?: string; specialization?: string; qualification?: string; years?: number; description: string;
   duration?: number; price?: string; formats?: string[]; officeAddress?: string | null; reviewNote?: string; reviewerId?: number;
+  consultationLanguages?: string[]; qualificationLinks?: string[];
 };
 type Profile = {
   id: number; userId: number; categoryId?: number; specialization: string; specializationEn: string;
   qualification: string; qualificationEn: string; description: string; descriptionEn: string; years: number;
-  formats: string[]; officeAddress: string | null;
+  formats: string[]; officeAddress: string | null; consultationLanguages?: string[];
   offers: { id: number; name: string; nameEn: string; format: string; duration: number; price: string; active: boolean; updatedAt: string }[];
   serviceApplications: Review[];
 };
 
-export const localized = (t: Translate, value: { name: string; nameEn: string }) => t(value.name, value.nameEn);
 const formatLabel = (t: Translate, format: string) => format === 'online' ? t('Онлайн', 'Online') : t('Офлайн', 'In person');
 const reviewLabel = (t: Translate, status: string) => ({
   PENDING: t('На розгляді', 'Awaiting review'), APPROVED: t('Схвалено', 'Approved'), REJECTED: t('Відхилено', 'Rejected'),
@@ -78,16 +80,71 @@ function CategoryField({ items, value, t }: { items: Category[]; value?: number;
   </select></label>;
 }
 
-function ProfessionalFields({ items, profile, t, application = false }: {
-  items: Category[]; profile?: Profile; t: Translate; application?: boolean;
+function ApplicationLanguages({ t, selected, onChange }: {
+  t: Translate; selected: string[]; onChange: (languages: string[]) => void;
 }) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const picker = useRef<HTMLFieldSetElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function closeOutside(event: Event) {
+      if (event.target instanceof Node && !picker.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('focusin', closeOutside);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('focusin', closeOutside);
+    };
+  }, [open]);
+
+  return <fieldset ref={picker} className="application-languages"
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || !open) return;
+      event.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    }}>
+    <legend id={id + '-label'}>{t('Мова проведення', 'Consultation language')}</legend>
+    <button ref={trigger} type="button" className="application-language-trigger"
+      aria-labelledby={id + '-label ' + id + '-value'} aria-expanded={open} aria-controls={id + '-options'}
+      onClick={() => setOpen(value => !value)}>
+      <span id={id + '-value'}>{consultationLanguageLabels(t, selected).join(', ') || t('Оберіть мову', 'Select a language')}</span>
+    </button>
+    <div className="application-language-options" id={id + '-options'} hidden={!open}>
+      {consultationLanguages.map(([code, uk, en]) => <label className="check" key={code} htmlFor={id + '-' + code}
+        onMouseDown={event => { if (event.target === event.currentTarget) event.preventDefault(); }}>
+        <input id={id + '-' + code} type="checkbox" name="consultationLanguages" value={code} checked={selected.includes(code)}
+          onChange={event => onChange(event.currentTarget.checked ? [...selected, code] : selected.filter(value => value !== code))} />
+        {t(uk, en)}
+      </label>)}
+    </div>
+  </fieldset>;
+}
+
+function ProfessionalFields({ items, profile, t, application = false, children }: {
+  items: Category[]; profile?: Profile; t: Translate; application?: boolean; children?: ReactNode;
+}) {
+  const [selectedLanguages, setSelectedLanguages] = useState<string[]>([]);
+  const englishSelected = selectedLanguages.includes('en');
+  const englishFields = <>
+    <label>{t('Спеціалізація англійською', 'Specialization in English')}<input name="specializationEn" defaultValue={profile?.specializationEn} maxLength={160} /></label>
+    <label>{t('Кваліфікація англійською', 'Qualification in English')}<input name="qualificationEn" defaultValue={profile?.qualificationEn} maxLength={220} /></label>
+    <label>{t('Опис англійською', 'Biography in English')}<textarea name="descriptionEn" defaultValue={profile?.descriptionEn} maxLength={2000} rows={3} /></label>
+  </>;
   return <>
     {application && <h2>{t('Професійні відомості', 'Professional background')}</h2>}
     <div className="workspace-fields">
       <CategoryField items={items} value={profile?.categoryId} t={t} />
       <label>{t('Спеціалізація', 'Specialization')}<input name="specialization" defaultValue={profile?.specialization} required maxLength={160} /></label>
       <label>{t('Кваліфікація', 'Qualification')}<input name="qualification" defaultValue={profile?.qualification} required maxLength={220} /></label>
-      <label className="workspace-years">{t('Років досвіду', 'Years of experience')}<input name="years" type="number" min={0} max={80} defaultValue={profile?.years ?? 0} required /></label>
+      {application ? <div className="application-experience">
+        <ExperienceField t={t} years={profile?.years} />
+        <ApplicationLanguages t={t} selected={selectedLanguages} onChange={setSelectedLanguages} />
+      </div> : <ExperienceField t={t} years={profile?.years} />}
     </div>
     {application && <h2>{t('Про вашу практику', 'About your practice')}</h2>}
     <label>{t('Опис професійної діяльності', 'Professional biography')}
@@ -99,15 +156,33 @@ function ProfessionalFields({ items, profile, t, application = false }: {
       )}</span>}
     </label>
     <ConsultationPreferences t={t} profile={profile} required={application} />
-    <details>
-      <summary>{application ? t('Додати англійську версію', 'Add an English version') : t('Переклад англійською', 'English translation')}</summary>
-      <div className="stack details-body">
-        <label>{t('Спеціалізація англійською', 'Specialization in English')}<input name="specializationEn" defaultValue={profile?.specializationEn} maxLength={160} /></label>
-        <label>{t('Кваліфікація англійською', 'Qualification in English')}<input name="qualificationEn" defaultValue={profile?.qualificationEn} maxLength={220} /></label>
-        <label>{t('Опис англійською', 'Biography in English')}<textarea name="descriptionEn" defaultValue={profile?.descriptionEn} maxLength={2000} rows={3} /></label>
-      </div>
-    </details>
+    {application ? <>
+      {children}
+      <details className="application-english" hidden={!englishSelected}>
+        <summary>{t('Англійська версія', 'English version')} <span className="lawyer-application-hint">({t('необов’язково', 'optional')})</span></summary>
+        <fieldset className="stack details-body" disabled={!englishSelected}>{englishFields}</fieldset>
+      </details>
+    </> : <>
+      <fieldset className="stack consultation-preferences">
+        <legend>{t('Мова проведення', 'Consultation language')}</legend>
+        <div className="actions">
+          {consultationLanguages.map(([code, uk, en]) => <label className="check" key={code}>
+            <input type="checkbox" name="consultationLanguages" value={code} defaultChecked={profile?.consultationLanguages?.includes(code)} />{t(uk, en)}
+          </label>)}
+        </div>
+      </fieldset>
+      <details>
+        <summary>{t('Переклад англійською', 'English translation')}</summary>
+        <div className="stack details-body">{englishFields}</div>
+      </details>
+    </>}
   </>;
+}
+
+function ExperienceField({ t, years = 0 }: { t: Translate; years?: number }) {
+  return <label className="workspace-years">{t('Років досвіду', 'Years of experience')}
+    <input name="years" type="number" min={0} max={80} defaultValue={years} required />
+  </label>;
 }
 
 function ConsultationPreferences({ t, profile, required }: { t: Translate; profile?: Profile; required: boolean }) {
@@ -144,21 +219,44 @@ function form(event: FormEvent<HTMLFormElement>) {
 
 function professionalBody(data: FormData) {
   const { consultationMode, officeAddress, ...fields } = Object.fromEntries(data);
+  delete fields.consultationLanguages;
+  delete fields.qualificationLinks;
   const preferences = consultationMode ? {
     formats: consultationMode === 'both' ? ['online', 'offline'] : [consultationMode],
     officeAddress,
   } : {};
-  return { ...fields, ...preferences, categoryId: Number(data.get('categoryId')), years: Number(data.get('years')) };
+  return {
+    ...fields, ...preferences, categoryId: Number(data.get('categoryId')), years: Number(data.get('years')),
+    consultationLanguages: data.getAll('consultationLanguages'),
+  };
 }
 
-export function LawyerApplication(props: WorkspaceProps & { applicantName: string }) {
-  const { api, t, applicantName } = props;
+function QualificationSummary({ item, t }: { item: Review; t: Translate }) {
+  const languages = consultationLanguageLabels(t, item.consultationLanguages ?? []);
+  return <>
+    {!!languages.length && <p>{t('Мови консультацій', 'Consultation languages')}{' · '}{languages.join(', ')}</p>}
+    {!!item.qualificationLinks?.length && <div className="stack qualification-documents">
+      <h3>{t('Посилання на документи', 'Document links')}</h3>
+      <ul>{item.qualificationLinks.map(link => <li key={link}>
+        <a href={link} target="_blank" rel="noreferrer noopener" className="workspace-action-link">{link}</a>
+      </li>)}</ul>
+    </div>}
+  </>;
+}
+
+export function LawyerApplication(props: WorkspaceProps & { applicantName: string; avatarUrl?: string | null }) {
+  const { api, t, applicantName, avatarUrl } = props;
   const state = usePage<Review[]>(api, '/lawyer-applications');
   const categories = usePage<Category[]>(api, '/categories');
   const pending = state.data?.find(item => item.status === 'PENDING');
   const application = pending ?? state.data?.[0];
   const canApply = !!state.data && !pending;
   const practiceAreas = categories.data;
+  function submitApplication(event: FormEvent<HTMLFormElement>) {
+    const fields = form(event);
+    const qualificationLinks = String(fields.get('qualificationLinks') ?? '').split(/\r?\n/).map(link => link.trim()).filter(Boolean);
+    void state.change('/lawyer-applications', { ...professionalBody(fields), qualificationLinks });
+  }
   return <section className="stack workspace-page lawyer-application">
     <header className="page-head">
       <h1>{t('Заявка на статус юриста', 'Lawyer application')}</h1>
@@ -168,7 +266,7 @@ export function LawyerApplication(props: WorkspaceProps & { applicantName: strin
     <div className="lawyer-application-layout">
       <div className="stack">
         <div className="panel lawyer-application-person">
-          <span className="avatar" aria-hidden="true" />
+          <Avatar url={avatarUrl} />
           <div>
             <h2>{applicantName}</h2>
             <p>{t('Заявник', 'Applicant')}</p>
@@ -180,15 +278,26 @@ export function LawyerApplication(props: WorkspaceProps & { applicantName: strin
         <Feedback state={state} {...props} />
         {categories.error && <Feedback state={categories} {...props} />}
         {canApply && practiceAreas &&
-          (practiceAreas.length ? <form className="panel stack workspace-form" onSubmit={event => void state.change('/lawyer-applications', professionalBody(form(event)))}>
-            <ProfessionalFields items={practiceAreas} t={t} application />
+          (practiceAreas.length ? <form className="panel stack workspace-form" onSubmit={submitApplication}>
+            <ProfessionalFields items={practiceAreas} t={t} application>
+              <label>{t('Посилання на документи про кваліфікацію', 'Links to qualification documents')}
+                <textarea name="qualificationLinks" rows={3} spellCheck={false} autoCapitalize="none" inputMode="url"
+                  aria-describedby="qualification-document-hint" />
+                <span id="qualification-document-hint" className="lawyer-application-hint">{t(
+                  'Необов’язково. Завантажте документи на фотохостинг або в хмарне сховище й надайте доступ для перегляду за посиланням. Вставте по одному HTTPS-посиланню в кожному рядку.',
+                  'Optional. Upload your documents to an image hosting service or cloud storage and enable viewing via a link. Enter one HTTPS link per line.'
+                )}</span>
+              </label>
+            </ProfessionalFields>
             <div className="lawyer-application-actions"><button className="primary" disabled={state.busy}>{t('Подати на розгляд', 'Submit for review')}</button></div>
           </form> : <p className="panel">{t('Доступні напрями поки не додано.', 'No practice areas are available yet.')}</p>)}
         {!!state.data?.length && <section className="stack" aria-labelledby="lawyer-application-history">
           <h2 id="lawyer-application-history">{t('Подані заявки', 'Submitted applications')}</h2>
           {state.data.map(item => <article className="panel stack workspace-card" key={item.id}>
             <header className="workspace-card-heading"><h3>{item.specialization}</h3><span className={'status ' + item.status.toLowerCase()}>{reviewLabel(t, item.status)}</span></header>
-            <p>{localized(t, item.category)}</p>{item.reviewNote && <p>{item.reviewNote}</p>}
+            <p>{localized(t, item.category)}</p>
+            <QualificationSummary item={item} t={t} />
+            {item.reviewNote && <p>{item.reviewNote}</p>}
           </article>)}
         </section>}
       </div>
@@ -221,7 +330,11 @@ function getTerms(data: FormData) {
   return { duration: Number(data.get('duration')), price: Number(data.get('price')) };
 }
 
-export function Professional(props: WorkspaceProps) {
+export function Professional(props: WorkspaceProps & {
+  accountName: string;
+  avatarUrl?: string | null;
+  openAvatarSettings: () => void;
+}) {
   const { api, t } = props;
   const state = usePage<Profile>(api, '/professional');
   const categories = usePage<Category[]>(api, '/categories');
@@ -239,6 +352,10 @@ export function Professional(props: WorkspaceProps) {
     {categories.error && <Feedback state={categories} {...props} />}
     {catalog.error && <Feedback state={catalog} {...props} />}
     {tab === 'profile' && profile && categories.data && <form className="panel stack workspace-form" onSubmit={event => void state.change('/professional', professionalBody(form(event)))}>
+      <div className="section-head">
+        <div className="actions"><Avatar url={props.avatarUrl} /><strong>{props.accountName}</strong></div>
+        <button type="button" className="quiet" onClick={props.openAvatarSettings}>{t('Налаштувати аватар', 'Manage profile photo')}</button>
+      </div>
       <ProfessionalFields items={categories.data} profile={profile} t={t} />
       <div><button className="primary" disabled={state.busy}>{t('Зберегти профіль', 'Save profile')}</button></div>
     </form>}
@@ -355,6 +472,7 @@ function Reviews(props: WorkspaceProps) {
         <span>{item.formats.map(value => formatLabel(t, value)).join(', ')}</span>
         {item.officeAddress && <span>{item.officeAddress}</span>}
       </div>}
+      {kind === 'lawyer' && <QualificationSummary item={item} t={t} />}
       {item.duration && <div className="workspace-meta">
         <span>{item.duration} {t('хв', 'min')}</span><span>{item.price} {t('грн', 'UAH')}</span>
         <span>{item.formats?.map(value => formatLabel(t, value)).join(', ')}</span>

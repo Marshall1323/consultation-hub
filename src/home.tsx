@@ -1,13 +1,14 @@
 import type { FormEvent, MouseEvent } from 'react';
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { localized } from './workspace';
+import { localized } from './directory-labels';
+import { Avatar } from './avatar';
 import type { Category, Translate } from './workspace';
 import './home.css';
 
 export type HomeSearch = { query?: string; area?: string; service?: string; format?: string };
 type ServiceName = { name: string; nameEn: string };
 type DirectoryProfile = {
-  id: number; user: { name: string }; specialization: string; specializationEn: string; years: number;
+  id: number; user: { name: string; avatarUrl?: string | null }; specialization: string; specializationEn: string; years: number;
   offers: (ServiceName & { price: string; format: string; service?: { category: Category } })[];
 };
 export type HomeDirectory = { page: number; pageSize: number; total: number; lawyers: DirectoryProfile[]; categories: Category[]; services: ServiceName[] };
@@ -30,6 +31,25 @@ type HomeProps = {
 
 const Arrow = () => <span className="arrow-right" aria-hidden="true" />;
 
+export function LawyerPagination({ currentPage, pageCount, changePage, t }: {
+  currentPage: number; pageCount: number; changePage: (page: number) => void; t: Translate;
+}) {
+  if (pageCount < 2) return null;
+  const displayedPages = [...new Set([1, currentPage - 1, currentPage, currentPage + 1, pageCount])]
+    .filter(page => page >= 1 && page <= pageCount).sort((a, b) => a - b);
+  return <nav className="landing-pagination" aria-label={t('Сторінки юристів', 'Lawyer pages')}>
+    <button type="button" className="outline" disabled={currentPage === 1}
+      onClick={() => changePage(currentPage - 1)}>{t('Назад', 'Previous')}</button>
+    {displayedPages.map((target, index) => <span className="landing-pagination-item" key={target}>
+      {index > 0 && target - displayedPages[index - 1] > 1 && <span aria-hidden="true">…</span>}
+      <button type="button" className="outline" aria-current={target === currentPage ? 'page' : undefined}
+        aria-label={t('Сторінка', 'Page') + ' ' + target} onClick={() => changePage(target)}>{target}</button>
+    </span>)}
+    <button type="button" className="outline" disabled={currentPage === pageCount}
+      onClick={() => changePage(currentPage + 1)}>{t('Далі', 'Next')}</button>
+  </nav>;
+}
+
 const smoothHomeScroll = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 
 export function scrollToHomeTop(behavior: ScrollBehavior = smoothHomeScroll()) {
@@ -46,7 +66,7 @@ function revealHomeSection(hash: string, animate: boolean) {
   else target.scrollIntoView({ behavior });
 }
 
-export function scrollToHomeSection(event: MouseEvent<HTMLAnchorElement>) {
+function scrollToHomeSection(event: MouseEvent<HTMLAnchorElement>) {
   if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
   const hash = event.currentTarget.hash;
   if (!document.getElementById(hash.slice(1))) return;
@@ -63,7 +83,7 @@ function LawyerCard({ lawyer, t, price, experience, onOpen }: {
   const formats = [...new Set(lawyer.offers.map(offer => offer.format))];
   return <article className="landing-lawyer">
     <header className="landing-lawyer-header">
-      <span className="avatar" aria-hidden="true" />
+      <Avatar url={lawyer.user.avatarUrl} />
       <div>
         <h3>{lawyer.user.name}</h3>
         <p>{t(lawyer.specialization, lawyer.specializationEn)}</p>
@@ -77,7 +97,7 @@ function LawyerCard({ lawyer, t, price, experience, onOpen }: {
       </ul>
     </div>
     <div className="landing-lawyer-footer">
-      {lowestOffer && <p>{t('від', 'from')} <strong>{price.format(Number(lowestOffer.price))}</strong></p>}
+      {lowestOffer && <p><span>{t('від', 'from')}</span> <strong>{price.format(Number(lowestOffer.price))}</strong></p>}
       <button type="button" className="quiet landing-profile-link" onClick={onOpen}>
         {t('Профіль', 'View profile')}<span className="visually-hidden">{' '}{lawyer.user.name}</span><Arrow />
       </button>
@@ -103,8 +123,6 @@ export function Home({ t, categories, services, lawyers, featured, pagination, l
   const profiles = lawyers ?? [];
   const currentPage = pagination?.page ?? 1;
   const pageCount = pagination ? Math.ceil(pagination.total / pagination.pageSize) : 0;
-  const displayedPages = [...new Set([1, currentPage - 1, currentPage, currentPage + 1, pageCount])]
-    .filter(page => page >= 1 && page <= pageCount).sort((a, b) => a - b);
   const directoryHeading = useRef<HTMLHeadingElement>(null);
   const previousPage = useRef(currentPage);
   const initialAboutLink = useRef(window.location.hash === '#about-service');
@@ -211,15 +229,7 @@ export function Home({ t, categories, services, lawyers, featured, pagination, l
       {!lawyers ? !unavailable && <p className="panel" role="status">{t('Завантажуємо профілі…', 'Loading profiles…')}</p>
         : !profiles.length ? <p className="panel">{t('Поки немає юристів, доступних для запису.', 'No lawyers are currently available to book.')}</p>
         : <div className="landing-directory" aria-busy={loading}>{profiles.map(card)}</div>}
-      {pageCount > 1 && <nav className="landing-pagination" aria-label={t('Сторінки юристів', 'Lawyer pages')}>
-        <button type="button" className="outline" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)}>{t('Назад', 'Previous')}</button>
-        {displayedPages.map((target, index) => <span className="landing-pagination-item" key={target}>
-          {index > 0 && target - displayedPages[index - 1] > 1 && <span aria-hidden="true">…</span>}
-          <button type="button" className="outline" aria-current={target === currentPage ? 'page' : undefined}
-            aria-label={t('Сторінка', 'Page') + ' ' + target} onClick={() => changePage(target)}>{target}</button>
-        </span>)}
-        <button type="button" className="outline" disabled={currentPage === pageCount} onClick={() => changePage(currentPage + 1)}>{t('Далі', 'Next')}</button>
-      </nav>}
+      <LawyerPagination currentPage={currentPage} pageCount={pageCount} changePage={changePage} t={t} />
     </section>
 
     <section id="about-service" tabIndex={-1} className="landing-band" aria-labelledby="home-about-title">

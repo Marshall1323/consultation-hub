@@ -33,7 +33,13 @@ button.calendar-event-card {
   line-height: 1.22;
 }
 
-.calendar-event-card:not(.is-month) { position: absolute; }
+button.calendar-event-card:not(.is-month) {
+  position: absolute;
+  inset-inline: 3px;
+  align-content: start;
+  padding-block: 4px;
+}
+
 button.calendar-event-card.is-month {
   width: 100%;
   grid-template-columns: auto minmax(0, 1fr);
@@ -55,15 +61,23 @@ button.calendar-event-card:hover:enabled,
   outline-offset: -2px;
 }
 
-.calendar-event-card :is(strong, span) {
+.calendar-event-card.is-month span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.calendar-event-card strong { font-size: .875rem; font-weight: 650; }
 .calendar-event-card span { color: var(--muted); font-size: .8125rem; font-weight: 500; }
+
+.calendar-event-card :is(.calendar-event-title, .calendar-event-lawyer, .calendar-event-start) {
+  overflow-wrap: anywhere;
+  font-size: .75rem;
+  line-height: 1.2;
+}
+
+.calendar-event-title { font-weight: 650; }
+.calendar-event-start { font-variant-numeric: tabular-nums; }
 
 .calendar-event-preview {
   position: fixed;

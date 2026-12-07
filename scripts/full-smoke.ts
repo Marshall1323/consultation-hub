@@ -201,6 +201,42 @@ try {
   await request(`${base}/${third.id}/decision`, client, { decision: 'ACCEPTED' }, 204);
   assert.ok((await request('/bookings', client)).data.some((row: { previousBookingId?: number; meeting?: string }) =>
     row.previousBookingId === previous.id && row.meeting === 'https://example.test/another-follow-up'));
+
+  const competingClient = await request('/auth', undefined, {
+    name: 'Клієнт із зайнятим часом', email: 'calendar-' + suffix + '@example.test', password: 'CheckedDemo123!', register: true,
+  });
+  const andriiOffer = await db.offer.findFirstOrThrow({ where: { format: 'online', lawyer: { userId: andrii.id } } });
+  const busyClient = competingClient.cookie!;
+  const offerSlots = async (id: number, day: string): Promise<string[]> =>
+    (await request('/offers/' + id + '/slots?date=' + day, busyClient)).data;
+  let conflictDate = '';
+  let common: string[] = [];
+  for (let days = 7; days < 20 && !common.length; days++) {
+    conflictDate = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    const [a, b] = await Promise.all([offerSlots(originalOffer.id, conflictDate), offerSlots(andriiOffer.id, conflictDate)]);
+    common = a.filter(time => b.includes(time));
+  }
+  const overlapStart = common[0];
+  assert.ok(overlapStart, 'The demo lawyers must have an available start time in common');
+  const requests = await Promise.all([originalOffer.id, andriiOffer.id].map(offerId => fetch(root + '/bookings', {
+    method: 'POST', headers: { Cookie: busyClient, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ offerId, startAt: overlapStart }),
+  })));
+  assert.deepEqual(requests.map(item => item.status).sort(), [201, 409]);
+  const won = await requests.find(item => item.status === 201)!.json();
+  assert.equal((await requests.find(item => item.status === 409)!.json()).message, 'CLIENT_TIME_OVERLAP');
+  const otherOfferId = won.offerId === originalOffer.id ? andriiOffer.id : originalOffer.id;
+  assert.ok((await offerSlots(otherOfferId, conflictDate)).includes(overlapStart));
+  assert.equal(await db.booking.count({ where: { clientId: competingClient.data.id } }), 1);
+  const offer = { offerId: otherOfferId, startAt: overlapStart };
+  const warning = await request('/bookings', busyClient, { ...offer, acceptClientOverlap: 'true' }, 409);
+  assert.equal(warning.data.message, 'CLIENT_TIME_OVERLAP');
+  await request('/bookings', busyClient, { ...offer, acceptClientOverlap: true }, 201);
+  assert.equal(await db.booking.count({ where: { clientId: competingClient.data.id } }), 2);
+  const unavailable = await request('/bookings', client, { ...offer, acceptClientOverlap: true }, 409);
+  assert.equal(unavailable.data.message, 'SLOT_TAKEN');
+  console.log('Client calendar: overlap warned before saving, explicit consent allowed two lawyers, and lawyer collisions remain blocked.');
+
   console.log('Full FR checks: admin moderation, category visibility, service terms, pre-promotion bookings, session revocation, follow-ups from both roles, expired reserves and notifications passed.');
 } finally {
   await db.$disconnect();

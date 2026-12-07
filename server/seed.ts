@@ -1,6 +1,7 @@
 import { db } from './db';
 import { passwordHash } from './auth';
 import { demoLawyers } from './demo-lawyers';
+import { seedDemoAvatars } from './demo-avatars';
 
 try {
   const initialEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
@@ -67,6 +68,7 @@ try {
         }] });
       });
     }
+    await seedDemoAvatars();
   }
 } finally {
   await db.$disconnect();

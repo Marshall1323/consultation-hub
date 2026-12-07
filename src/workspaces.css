@@ -2,6 +2,8 @@
   gap: clamp(16px, 2vw, 24px);
   overflow-wrap: anywhere;
 }
+.qualification-documents { gap: 6px; }
+.qualification-documents ul { margin: 0; padding-inline-start: 1.25rem; }
 
 .workspace-page .page-head {
   padding-block-end: 8px;
@@ -42,7 +44,85 @@
 
 .lawyer-application .workspace-form h2 { font-size: 1.25rem; }
 .lawyer-application .workspace-form h2:nth-of-type(2) { border-block-start: 1px solid var(--line); padding-block-start: 18px; }
-.lawyer-application .workspace-years { max-width: none; }
+.application-experience {
+  display: grid;
+  grid-template-columns: minmax(5rem, 1fr) minmax(0, 2fr);
+  align-items: start;
+  gap: 12px;
+}
+
+.application-languages {
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.application-languages legend {
+  margin-block-end: 6px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.application-language-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-color: var(--control-line);
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 400;
+  text-align: start;
+}
+
+.application-language-trigger::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 2px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.application-language-trigger:hover:enabled {
+  border-color: var(--control-line);
+  background: var(--paper);
+}
+
+.application-language-trigger:active:enabled { box-shadow: none; }
+
+.application-language-options {
+  position: absolute;
+  z-index: 2;
+  inset: calc(100% + 4px) 0 auto;
+  min-width: min(100%, 9rem);
+  padding: 4px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 6px 20px rgb(25 40 58 / .12);
+}
+
+.application-language-options label {
+  width: 100%;
+  padding-inline: 12px;
+  border-radius: 5px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.application-english fieldset { padding-inline: 0; border: 0; }
+
+@media (min-width: 40rem) and (max-width: 64rem) {
+  .application-experience { grid-template-columns: minmax(0, 1fr); }
+}
 
 .lawyer-application-hint {
   color: var(--muted);
@@ -585,6 +665,40 @@
 .shell.client-calendar-content {
   width: min(100% - 48px, 1760px);
   padding-block-start: clamp(12px, 2.5vw, 32px);
+}
+
+.client-bookings-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(12rem, .55fr);
+  gap: 12px;
+  margin-block-end: 20px;
+}
+
+.client-bookings-list > section + section { margin-block-start: 24px; }
+.client-bookings-list h2 { margin-block-end: 10px; }
+.client-bookings-list ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.client-bookings-list-empty { margin-block-end: 10px; }
+
+button.client-booking-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, .55fr) minmax(0, 1fr) auto;
+  width: 100%;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  text-align: start;
+  border-color: var(--line);
+}
+.client-booking-row-date, .client-booking-row-description { display: grid; min-width: 0; }
+.client-booking-row-date { font-variant-numeric: tabular-nums; }
+.client-booking-row :is(.client-booking-row-date, .client-booking-row-description) > span {
+  font-size: .875rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+@media (max-width: 36rem) {
+  .client-bookings-filters, button.client-booking-row { grid-template-columns: minmax(0, 1fr); }
 }
 
 #root:has(> .calendar-page) {

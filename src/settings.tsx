@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Api, Translate } from './workspace';
+import { Avatar } from './avatar';
 import './settings.css';
 
 export type Theme = 'light' | 'dark' | 'system';
 type Language = 'uk' | 'en';
-type Section = 'language' | 'theme' | 'profile' | 'password';
+type Section = 'appearance' | 'profile' | 'password';
 type Profile = { name: string; email: string };
 type RequestProps = { api: Api; t: Translate; formatError: (reason: unknown) => string };
 
@@ -15,16 +16,17 @@ type SettingsProps = RequestProps & {
   theme: Theme;
   changeTheme: (theme: Theme) => void;
   openProfessional?: () => void;
+  avatarUrl?: string | null;
+  onAvatarSaved: (url: string | null) => void;
   onProfileSaved: (name: string) => void;
 };
 
 export function Settings(props: SettingsProps) {
   const { t, theme, changeTheme, language, changeLanguage, openProfessional } = props;
-  const [section, setSection] = useState<Section>('language');
+  const [section, setSection] = useState<Section>(() => window.location.hash === '#personal' ? 'profile' : 'appearance');
   const labels = {
-    language: t('Мова', 'Language'),
-    theme: t('Тема інтерфейсу', 'Appearance'),
-    profile: t('Змінити дані', 'Edit personal details'),
+    appearance: t('Відображення інтерфейсу', 'Interface appearance'),
+    profile: t('Особисті дані', 'Personal details'),
     password: t('Змінити пароль', 'Change password'),
   };
 
@@ -43,22 +45,104 @@ export function Settings(props: SettingsProps) {
 
       <section id="settings-panel" className="panel stack settings-panel" aria-labelledby="settings-section-title">
         <h2 id="settings-section-title">{labels[section]}</h2>
-        {section === 'language' && <label>{t('Мова інтерфейсу', 'Interface language')}
-          <select value={language} onChange={event => changeLanguage(event.currentTarget.value === 'en' ? 'en' : 'uk')}>
-            <option value="uk" lang="uk">Українська</option>
-            <option value="en" lang="en">English</option>
-          </select>
-        </label>}
-        {section === 'theme' && <label>{t('Колірна тема', 'Color theme')}
-          <select value={theme} onChange={event => changeTheme(event.currentTarget.value as Theme)}>
-            <option value="system">{t('Як у системі', 'System default')}</option>
-            <option value="light">{t('Світла', 'Light')}</option>
-            <option value="dark">{t('Темна', 'Dark')}</option>
-          </select>
-        </label>}
-        {section === 'profile' && <ProfileSettings {...props} />}
+        {section === 'appearance' && <div className="settings-appearance">
+          <label>{t('Мова інтерфейсу', 'Interface language')}
+            <select value={language} onChange={event => changeLanguage(event.currentTarget.value === 'en' ? 'en' : 'uk')}>
+              <option value="uk" lang="uk">Українська</option>
+              <option value="en" lang="en">English</option>
+            </select>
+          </label>
+          <label>{t('Тема інтерфейсу', 'Color theme')}
+            <select value={theme} onChange={event => changeTheme(event.currentTarget.value as Theme)}>
+              <option value="system">{t('Як у системі', 'System default')}</option>
+              <option value="light">{t('Світла', 'Light')}</option>
+              <option value="dark">{t('Темна', 'Dark')}</option>
+            </select>
+          </label>
+        </div>}
+        {section === 'profile' && <>
+          <AvatarSettings {...props} />
+          <ProfileSettings {...props} />
+        </>}
         {section === 'password' && <PasswordSettings {...props} />}
       </section>
+    </div>
+  </section>;
+}
+
+const avatarTypes = ['image/jpeg', 'image/png', 'image/webp'];
+
+async function makeAvatar(file: File) {
+  const image = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 384;
+    const context = canvas.getContext('2d', { alpha: false });
+    if (!context) throw new Error('Image canvas unavailable');
+    const size = Math.min(image.width, image.height);
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, (image.width - size) / 2, (image.height - size) / 2, size, size, 0, 0, canvas.width, canvas.height);
+    const photo = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', .88));
+    if (!photo) throw new Error('Could not convert the image');
+    return photo;
+  } finally { image.close(); }
+}
+
+function AvatarSettings({ api, t, formatError, avatarUrl, onAvatarSaved, openProfessional }: SettingsProps) {
+  const input = useRef<HTMLInputElement>(null);
+  const [pending, setPending] = useState(false);
+  const [status, setStatus] = useState<{ error: boolean; text: string } | null>(null);
+
+  async function save(file: File | null) {
+    if (pending) return;
+    if (file && (!avatarTypes.includes(file.type) || file.size > 10 * 1024 * 1024)) {
+      setStatus({ error: true, text: t('Виберіть фото у форматі JPEG, PNG або WebP розміром до 10 МБ.', 'Choose a JPEG, PNG or WebP photo up to 10 MB.') });
+      return;
+    }
+    setPending(true);
+    setStatus(null);
+    try {
+      let updated: { avatarUrl: string | null };
+      if (file) {
+        const photo = await makeAvatar(file).catch(() => null);
+        if (!photo) {
+          setStatus({ error: true, text: t('Не вдалося відкрити фото. Виберіть інший файл.', 'Could not open the photo. Choose another file.') });
+          return;
+        }
+        const data = new FormData();
+        data.append('avatar', photo, 'avatar.jpg');
+        updated = await api('/account/settings/avatar', data);
+      } else {
+        updated = await api('/account/settings/avatar/remove', {});
+      }
+      onAvatarSaved(updated.avatarUrl);
+      setStatus({ error: false, text: file ? t('Аватар оновлено.', 'Profile photo updated.') : t('Аватар видалено.', 'Profile photo removed.') });
+    } catch (reason) {
+      setStatus({ error: true, text: formatError(reason) });
+    } finally { setPending(false); }
+  }
+
+  return <section className="settings-avatar-card" aria-labelledby="settings-avatar-title">
+    <Avatar url={avatarUrl} className="settings-avatar" />
+    <div className="stack settings-avatar-content">
+      <h3 id="settings-avatar-title">{t('Аватар', 'Profile photo')}</h3>
+      <div className="actions">
+        <input type="file" ref={input} accept={avatarTypes.join(',')} hidden onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void save(file);
+        }} />
+        <button type="button" className="outline" disabled={pending} onClick={() => input.current?.click()}>
+          {avatarUrl ? t('Змінити аватар', 'Change photo') : t('Додати аватар', 'Add photo')}
+        </button>
+        {avatarUrl && <button type="button" className="quiet" disabled={pending} onClick={() => void save(null)}>
+          {t('Видалити фото', 'Remove photo')}
+        </button>}
+      </div>
+      <p>{openProfessional ? t('Фото буде видно в каталозі та профілі юриста.', 'This photo will appear in the directory and your public lawyer profile.')
+        : t('Фото відображається у вашому меню профілю.', 'This photo appears in your profile menu.')}</p>
+      <SettingsFeedback status={status} />
     </div>
   </section>;
 }

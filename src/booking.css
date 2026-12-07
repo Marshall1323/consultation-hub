@@ -288,6 +288,11 @@
   border-top: 1px solid var(--line);
 }
 
+.booking-overlap-warning {
+  background: var(--pending-fill);
+  color: var(--pending);
+}
+
 .booking-actions .primary {
   min-height: 48px;
 }

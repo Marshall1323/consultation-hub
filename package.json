@@ -6,6 +6,7 @@
     "dev": "vite --host 127.0.0.1",
     "api": "tsx server/main.ts",
     "db:setup": "prisma migrate deploy && prisma generate && tsx server/seed.ts",
+    "db:demo-avatars": "tsx scripts/seed-demo-avatars.ts",
     "build": "tsc --noEmit && vite build",
     "test": "tsx --test server/slots.test.ts",
     "test:full": "tsx scripts/full-smoke.ts"

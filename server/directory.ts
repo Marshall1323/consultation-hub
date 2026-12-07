@@ -1,4 +1,5 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, HttpCode, NotFoundException, Param, ParseIntPipe, Post } from '@nestjs/common';
+import { consultationLanguages } from '../consultation-languages';
 import { requireUser } from './access';
 import { db } from './db';
 import { notify } from './events';
@@ -9,6 +10,29 @@ import { invalidatePublicDirectory } from './public-directory-cache';
 
 type Fields = Record<string, unknown>;
 const person = { id: true, name: true, email: true, role: true, blocked: true } as const;
+
+function languagePreferences(body: Fields, required = false) {
+  const input = body.consultationLanguages;
+  if (input === undefined) return {};
+  const allowed = consultationLanguages.map(([code]) => code as string);
+  if (!Array.isArray(input) || input.length > allowed.length || (required && !input.length) ||
+      input.some(code => typeof code !== 'string' || !allowed.includes(code)))
+    throw new BadRequestException('INVALID_CONSULTATION_LANGUAGES');
+  return { consultationLanguages: [...new Set(input)] as string[] };
+}
+
+function documentLinks(input: unknown) {
+  if (input === undefined) return [];
+  if (!Array.isArray(input)) throw new BadRequestException('INVALID_QUALIFICATION_LINK');
+  const links = input.map(value => {
+    const address = typeof value === 'string' ? value.trim() : '';
+    const url = URL.parse(address);
+    if (!/^https:\/\//i.test(address) || /\s/.test(address) || !url || url.username || url.password)
+      throw new BadRequestException('INVALID_QUALIFICATION_LINK');
+    return url.href;
+  });
+  return [...new Set(links)];
+}
 function text(value: unknown, max: number, required = true) {
   const result = typeof value === 'string' ? value.trim() : '';
   if (result.length > max || (required && !result)) throw new BadRequestException('INVALID_FIELDS');
@@ -85,16 +109,21 @@ export class DirectoryController {
   @Get('lawyer-applications')
   async applications(@Headers('cookie') raw?: string) {
     const actor = await requireUser(raw, 'CLIENT');
-    return db.lawyerApplication.findMany({ where: { userId: actor.id }, include: { category: true }, orderBy: { id: 'desc' } });
+    return db.lawyerApplication.findMany({
+      where: { userId: actor.id }, include: { category: true }, orderBy: { id: 'desc' },
+    });
   }
 
   @Post('lawyer-applications')
   async apply(@Body() body: Fields, @Headers('cookie') raw?: string) {
     const actor = await requireUser(raw, 'CLIENT');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('INVALID_FIELDS');
+    const qualificationLinks = documentLinks(body.qualificationLinks);
     return unique(() => db.$transaction(async tx => {
       const direction = await category(tx, body.categoryId);
       return tx.lawyerApplication.create({ data: {
-        ...professional(body), ...consultationPreferences(body), userId: actor.id, categoryId: direction.id,
+        ...professional(body), ...consultationPreferences(body), ...languagePreferences(body, true),
+        userId: actor.id, categoryId: direction.id, qualificationLinks,
       } });
     }));
   }
@@ -117,7 +146,10 @@ export class DirectoryController {
     const result = await db.$transaction(async tx => {
       const direction = await category(tx, body.categoryId);
       const preferences = body.formats === undefined ? {} : consultationPreferences(body);
-      const data = { ...professional(body), ...preferences, categoryId: direction.id, area: direction.name, areaEn: direction.nameEn };
+      const data = {
+        ...professional(body), ...preferences, ...languagePreferences(body),
+        categoryId: direction.id, area: direction.name, areaEn: direction.nameEn,
+      };
       return tx.lawyerProfile.upsert({ where: { userId: actor.id }, create: { userId: actor.id, ...data }, update: data });
     });
     invalidatePublicDirectory();
@@ -200,7 +232,7 @@ export class DirectoryController {
           await tx.lawyerProfile.create({ data: {
             userId: application.userId, specialization, specializationEn, qualification, qualificationEn, years,
             description, descriptionEn, categoryId, area: application.category.name, areaEn: application.category.nameEn,
-            formats: application.formats, officeAddress: application.officeAddress,
+            formats: application.formats, officeAddress: application.officeAddress, consultationLanguages: application.consultationLanguages,
           } });
         }
         await notify(tx, 'LAWYER_' + decision.status, [application.userId]);

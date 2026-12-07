@@ -25,6 +25,7 @@ enum BookingStatus {
 model User {
   id           Int      @id @default(autoincrement())
   name         String
+  avatarUrl    String?
   email        String   @unique
   passwordHash String
   role         Role     @default(CLIENT)
@@ -51,6 +52,7 @@ model LawyerProfile {
   id           Int       @id @default(autoincrement())
   userId       Int       @unique
   user         User      @relation(fields: [userId], references: [id])
+  consultationLanguages String[] @default([])
   area         String
   areaEn       String
   qualification String
@@ -241,6 +243,8 @@ model LawyerApplication {
   id Int @id @default(autoincrement())
   userId Int
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  consultationLanguages String[] @default([])
+  qualificationLinks String[] @default([])
   categoryId Int
   category LegalCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   specialization String

@@ -27,8 +27,12 @@
 }
 
 .settings-panel { max-width: 46rem; gap: 18px; }
+.settings-appearance { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.settings-avatar-card { display: flex; align-items: flex-start; gap: 16px; padding-block-end: 18px; border-block-end: 1px solid var(--line); }
+.settings-avatar-card .settings-avatar { width: clamp(52px, 10vw, 76px); height: auto; aspect-ratio: 1; }
+.settings-avatar-content { gap: 8px; }
 .settings-panel h2 { font-size: 1.35rem; }
-.settings-panel > label, .settings-form { width: min(100%, 32rem); }
+.settings-appearance, .settings-form { width: min(100%, 32rem); }
 .settings-form { gap: 16px; }
 .settings-form > p:not(.error, .feedback) { font-size: .9375rem; }
 
@@ -36,4 +40,8 @@
   .settings-layout { grid-template-columns: minmax(0, 1fr); }
   .settings-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-nav .settings-professional { grid-column: 1 / -1; }
+}
+
+@media (max-width: 36rem) {
+  .settings-appearance { grid-template-columns: minmax(0, 1fr); }
 }

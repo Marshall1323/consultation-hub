@@ -36,6 +36,7 @@ const requests = await Promise.all(offers.map(offer => call('/bookings', {
 assert.deepEqual(requests.map(response => response.status).sort(), [201, 409]);
 const reservation = await requests.find(response => response.status === 201).json();
 assert.equal(reservation.status, 'PENDING');
+assert.equal((await post(`/bookings/${reservation.id}/cancel`, client)).status, 409);
 const stillFree = await (await call(`/offers/${offers[1].id}/slots?date=${date}`, { session: client })).json();
 assert.ok(!stillFree.includes(first[0]));
 const professional = await (await call('/professional', { session: lawyer })).json();

@@ -15,6 +15,8 @@ type ClientCalendarEventProps = {
   selected: boolean;
   compact?: boolean;
   style?: CSSProperties;
+  layoutKey?: string;
+  onHeight: (key: string, height: number) => void;
   onOpen: () => void;
   activePreview: CalendarPreview;
   setActivePreview: Dispatch<SetStateAction<CalendarPreview>>;
@@ -23,7 +25,7 @@ type ClientCalendarEventProps = {
 type PreviewPosition = { top: number; left: number };
 
 export function ClientCalendarEvent({
-  consultation, lawyer, startTime, timeRange, status, statusLabel, selected, compact, style, onOpen,
+  consultation, lawyer, startTime, timeRange, status, statusLabel, selected, compact, style, layoutKey, onHeight, onOpen,
   activePreview, setActivePreview,
 }: ClientCalendarEventProps) {
   const previewId = useId();
@@ -34,6 +36,22 @@ export function ClientCalendarEvent({
   const previewOpen = activePreview?.id === previewId;
   const pointerPreview = previewOpen && activePreview.source === 'pointer';
   const tone = status.toLowerCase();
+
+  useLayoutEffect(() => {
+    const card = trigger.current;
+    if (!card || !layoutKey) return;
+
+    const measure = () => {
+      const height = card.getBoundingClientRect().height;
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      if (height > 0) onHeight(layoutKey, Math.ceil(height * 16 / rem));
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(card, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [layoutKey, onHeight]);
 
   const cancelClose = useCallback(() => {
     window.clearTimeout(leaveDelay.current);
@@ -157,8 +175,11 @@ export function ClientCalendarEvent({
         setActivePreview(current => current?.id === previewId ? null : current);
         onOpen();
       }}>
-      {compact ? <time>{startTime}</time> : <strong>{consultation}</strong>}
-      <span>{lawyer}</span>
+      {compact ? <><time>{startTime}</time><span>{lawyer}</span></> : <>
+        <strong className="calendar-event-title">{consultation}</strong>
+        <span className="calendar-event-lawyer">{lawyer}</span>
+        <span className="calendar-event-start" aria-hidden="true">{timeRange}</span>
+      </>}
     </button>
     {createPortal(
       <div ref={preview} id={previewId} role="tooltip" className={`calendar-event-preview ${tone}`}

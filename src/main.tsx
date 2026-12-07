@@ -1,33 +1,44 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Schedule } from './schedule';
-import { Calendar } from './calendar';
-import { ClientCalendar } from './client-calendar';
-import { Home, HomeFooter, scrollToHomeSection, scrollToHomeTop } from './home';
+import { Home, HomeFooter, LawyerPagination, scrollToHomeTop } from './home';
 import type { HomeDirectory, HomeSearch } from './home';
-import { BookingFlow } from './booking-flow';
-import { Help } from './help';
-import { Settings } from './settings';
+import { Avatar } from './avatar';
 import type { Theme } from './settings';
-import { Administration, LawyerApplication, Notifications, Professional, localized } from './workspace';
+import { consultationLanguageLabels, localized } from './directory-labels';
 import type { Category } from './workspace';
 import './styles.css';
 import './directory.css';
+import './workspaces.css';
+
+const Schedule = lazy(() => import('./schedule').then(module => ({ default: module.Schedule })));
+const Calendar = lazy(() => import('./calendar').then(module => ({ default: module.Calendar })));
+const ClientCalendar = lazy(() => import('./client-calendar').then(module => ({ default: module.ClientCalendar })));
+const ClientBookingList = lazy(() => import('./client-booking-list').then(module => ({ default: module.ClientBookingList })));
+const BookingFlow = lazy(() => import('./booking-flow').then(module => ({ default: module.BookingFlow })));
+const Help = lazy(() => import('./help').then(module => ({ default: module.Help })));
+const Settings = lazy(() => import('./settings').then(module => ({ default: module.Settings })));
+const Administration = lazy(() => import('./workspace').then(module => ({ default: module.Administration })));
+const LawyerApplication = lazy(() => import('./workspace').then(module => ({ default: module.LawyerApplication })));
+const Notifications = lazy(() => import('./workspace').then(module => ({ default: module.Notifications })));
+const Professional = lazy(() => import('./workspace').then(module => ({ default: module.Professional })));
 
 type Offer = { id: number; name: string; nameEn: string; format: string; duration: number; price: string; service?: { id: number; description: string; descriptionEn: string; category: Category } };
-type Lawyer = { id: number; user: { name: string }; area: string; areaEn: string; category?: Category; specialization: string; specializationEn: string; years: number; qualification: string; qualificationEn: string; description: string; descriptionEn: string; offers: Offer[] };
-type User = { id: number; name: string; role: 'CLIENT' | 'LAWYER' | 'ADMIN' };
+type Lawyer = { id: number; user: { name: string; avatarUrl?: string | null }; area: string; areaEn: string; category?: Category; specialization: string; specializationEn: string; years: number; qualification: string; qualificationEn: string; description: string; descriptionEn: string; consultationLanguages?: string[]; offers: Offer[] };
+type User = { id: number; name: string; role: 'CLIENT' | 'LAWYER' | 'ADMIN'; avatarUrl?: string | null };
 type Proposal = { id: number; initiatorId: number; startAt: string; expiresAt: string; status: string };
 type Repeat = Omit<Proposal, 'startAt' | 'expiresAt'> & { startAt?: string; expiresAt?: string; duration?: number };
 type Booking = { id: number; clientId: number; startAt: string; endAt: string; expiresAt: string; status: string; price: string; format: string; meeting?: string; officeAddress?: string | null; previousBookingId?: number; client: { name: string }; offer: Offer & { lawyer: { user: { name: string } } }; reschedules: Proposal[]; repeatRequests: Repeat[] };
 type Translator = (uk: string, en: string) => string;
 type Language = 'uk' | 'en';
+type CatalogSort = '' | 'price-asc' | 'price-desc' | 'experience';
 const languagePreference = 'consultslot-language';
 const themePreference = 'consultslot-theme';
+const catalogPageSize = 18;
+const isBookingsPage = (page: string) => page === 'account' || page === 'client-bookings';
 
 class ApiError extends Error {}
 async function api<T>(path: string, data?: object): Promise<T> {
-  const response = await fetch('/api' + path, data ? {
+  const response = await fetch('/api' + path, data instanceof FormData ? { method: 'POST', body: data } : data ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   } : {});
   if (response.status === 204) return undefined as T;
@@ -51,6 +62,13 @@ const publicHelp = () => window.location.pathname.replace(/\/$/, '') === '/help'
 const settingsPath = () => window.location.pathname.replace(/\/$/, '') === '/settings';
 const entryPage = () => publicCatalog() ? 'catalog' : publicHelp() ? 'help' : settingsPath() ? 'settings' : 'home';
 const readFilter = (key: string) => new URLSearchParams(window.location.search).get(key) ?? '';
+function readCatalogPage() {
+  const value = Number(readFilter('page'));
+  return Number.isSafeInteger(value) && value > 0 ? value : 1;
+}
+function readCatalogSort(value = readFilter('sort')): CatalogSort {
+  return value === 'price-asc' || value === 'price-desc' || value === 'experience' ? value : '';
+}
 
 function ConfirmationMeetingField({ booking, t }: { booking: Booking; t: Translator }) {
   if (booking.format === 'offline' && booking.officeAddress) return <div>
@@ -132,12 +150,15 @@ function App() {
   const [homeProfileId, setHomeProfileId] = useState<number | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [sessionLoaded, setSessionLoaded] = useState(false);
-  const [page, setPage] = useState<'home' | 'catalog' | 'profile' | 'auth' | 'choose-role' | 'book' | 'account' | 'schedule' | 'reschedule' | 'repeat' | 'professional' | 'application' | 'notifications' | 'settings' | 'help' | 'admin'>(entryPage);
+  const [page, setPage] = useState<'home' | 'catalog' | 'profile' | 'auth' | 'choose-role' | 'book' | 'account' | 'client-bookings' | 'schedule' | 'reschedule' | 'repeat' | 'professional' | 'application' | 'notifications' | 'settings' | 'help' | 'admin'>(entryPage);
   const [categories, setCategories] = useState<Category[]>([]);
   const [lawyer, setLawyer] = useState<Lawyer | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [afterAuth, setAfterAuth] = useState<'book' | 'application' | 'settings' | null>(null);
   const [query, setQuery] = useState(() => readFilter('q'));
+  const [catalogPage, setCatalogPage] = useState(readCatalogPage);
+  const [catalogSort, setCatalogSort] = useState(() => readCatalogSort());
+  const catalogResults = useRef<HTMLHeadingElement>(null);
   const [area, setArea] = useState(() => readFilter('area'));
   const [format, setFormat] = useState(() => readFilter('format'));
   const [service, setService] = useState(() => readFilter('service'));
@@ -156,6 +177,7 @@ function App() {
   const [moving, setMoving] = useState<Booking | null>(null);
   const [repeatId, setRepeatId] = useState<number | null>(null);
   const [accountView, setAccountView] = useState<'list' | 'calendar'>('list');
+  const bookingReturnPage = useRef<'account' | 'client-bookings'>('account');
   const [highlighted, setHighlighted] = useState<number | null>(null);
   const bookingTitle = page === 'repeat' ? t('Повторна консультація', 'Follow-up consultation') :
     page === 'reschedule' ? t('Перенести консультацію', 'Reschedule consultation') : t('Запис на консультацію', 'Book a consultation');
@@ -174,10 +196,14 @@ function App() {
       INVALID_CREDENTIALS: t('Перевірте електронну пошту та пароль.', 'Check your email and password.'),
       EMAIL_EXISTS: t('Ця пошта вже зареєстрована. Увійдіть до кабінету.', 'This email is registered. Sign in instead.'),
       INVALID_NAME: t('Введіть ім’я від 2 до 100 символів.', 'Enter a name between 2 and 100 characters.'),
+      INVALID_CONSULTATION_LANGUAGES: t('Оберіть щонайменше одну мову консультацій зі списку.', 'Choose at least one consultation language from the list.'),
+      INVALID_QUALIFICATION_LINK: t('Перевірте посилання на документи. Кожне має починатися з https:// і бути в окремому рядку.', 'Check the document links. Each must start with https:// and appear on its own line.'),
       INVALID_EMAIL: t('Введіть дійсну адресу електронної пошти.', 'Enter a valid email address.'),
       INCORRECT_CURRENT_PASSWORD: t('Поточний пароль неправильний. Перевірте його та спробуйте ще раз.', 'Your current password is incorrect. Check it and try again.'),
       INVALID_NEW_PASSWORD: t('Новий пароль має містити від 8 до 128 символів.', 'Use between 8 and 128 characters for the new password.'),
       SAME_PASSWORD: t('Новий пароль має відрізнятися від поточного.', 'Choose a password different from your current one.'),
+      INVALID_AVATAR: t('Не вдалося обробити зображення. Виберіть інше фото.', 'Could not process the image. Choose another photo.'),
+      AVATAR_CHANGED: t('Аватар уже змінено в іншій вкладці. Оновіть сторінку й спробуйте ще раз.', 'The photo changed in another tab. Reload the page and try again.'),
       INVALID_DATE: t('Оберіть дату в межах наступних 30 днів.', 'Choose a date within the next 30 days.'),
       SIGN_IN_REQUIRED: t('Сеанс завершився. Увійдіть знову.', 'Your session ended. Sign in again.'),
       ALREADY_DECIDED: t('Заявку вже опрацьовано або строк її дії минув. Оновіть список.', 'The request was processed or expired. Refresh the list.'),
@@ -201,19 +227,20 @@ function App() {
     return messages[code] || t('Не вдалося виконати дію. Спробуйте ще раз.', 'The action failed. Try again.');
   };
   const report = (reason: unknown) => setError(reason instanceof ApiError ? reason.message : 'NETWORK');
-  const go = (next: typeof page, homeHash = '') => {
-    if (page !== next && (page === 'account' || next === 'account')) setRecords(null);
+  const go = (next: typeof page) => {
+    if (isBookingsPage(page) !== isBookingsPage(next)) setRecords(null);
+    if (next === 'reschedule' || next === 'repeat') bookingReturnPage.current = page === 'client-bookings' ? 'client-bookings' : 'account';
     setProfileOpen(false);
     setMenuOpen(false); setError(''); setMessage(''); setCancelId(null); setHighlighted(null); setReviewing(false); setHomeProfileId(null); setPage(next);
-    if (next === 'home' && (window.location.pathname !== '/' || window.location.hash !== homeHash)) {
-      window.history.pushState(null, '', '/' + homeHash);
+    if (next === 'home' && (window.location.pathname !== '/' || window.location.hash)) {
+      window.history.pushState(null, '', '/');
     }
     if (next === 'catalog' && !publicCatalog()) window.history.pushState(null, '', '/lawyers');
     if (next === 'help' && !publicHelp()) window.history.pushState(null, '', '/help');
     if (next === 'settings' && !settingsPath()) window.history.pushState(null, '', '/settings');
     if ((next !== 'help' && publicHelp()) || (next !== 'settings' && settingsPath())) window.history.pushState(null, '', '/');
     if (next === 'catalog') setProfiles(null);
-    if (!homeHash) window.scrollTo(0, 0);
+    window.scrollTo(0, 0);
   };
 
   function changeLanguage(next: Language) {
@@ -245,9 +272,25 @@ function App() {
     return () => document.removeEventListener('pointerdown', closeOutside);
   }, [profileOpen]);
 
-  function searchCatalog(filters: HomeSearch) {
+  function applyCatalogFilters(filters: HomeSearch) {
     setQuery(filters.query ?? ''); setArea(filters.area ?? ''); setFormat(filters.format ?? ''); setService(filters.service ?? '');
+    setCatalogPage(1);
+  }
+
+  function searchCatalog(filters: HomeSearch) {
+    applyCatalogFilters(filters);
     go('catalog');
+  }
+
+  function changeCatalogPage(target: number) {
+    if (target === catalogPage) return;
+    const url = new URL(window.location.href);
+    if (target > 1) url.searchParams.set('page', String(target));
+    else url.searchParams.delete('page');
+    window.history.pushState(null, '', url);
+    setCatalogPage(target);
+    catalogResults.current?.focus({ preventScroll: true });
+    catalogResults.current?.scrollIntoView();
   }
 
   function returnHome() {
@@ -334,6 +377,8 @@ function App() {
   useEffect(() => {
     const restoreSearch = () => {
       setQuery(readFilter('q')); setArea(readFilter('area')); setFormat(readFilter('format')); setService(readFilter('service'));
+      setCatalogPage(readCatalogPage());
+      setCatalogSort(readCatalogSort());
       setProfileOpen(false); setMenuOpen(false);
       setError(''); setMessage(''); setHomeProfileId(null); setPage(entryPage());
     };
@@ -343,11 +388,12 @@ function App() {
   useEffect(() => {
     if (page !== 'catalog' || !publicCatalog()) return;
     const params = new URLSearchParams();
-    for (const [key, value] of Object.entries({ q: query, area, format, service })) {
+    for (const [key, value] of Object.entries({ q: query, area, format, service, sort: catalogSort })) {
       if (value) params.set(key, value);
     }
+    if (catalogPage > 1) params.set('page', String(catalogPage));
     window.history.replaceState(null, '', '/lawyers' + (params.size ? '?' + params : ''));
-  }, [page, query, area, format, service]);
+  }, [page, query, area, format, service, catalogPage, catalogSort]);
   useEffect(() => {
     let current = true;
     if ((page === 'book' || page === 'reschedule' || page === 'repeat') && offer && date) {
@@ -361,7 +407,7 @@ function App() {
     return () => { current = false; };
   }, [page, offer, moving, repeatId, date, refresh]);
   useEffect(() => {
-    if (page !== 'account') return;
+    if (!isBookingsPage(page)) return;
     const clientCalendar = user?.role === 'CLIENT';
     let current = true;
     let fetching = false;
@@ -435,15 +481,19 @@ function App() {
     else if (afterAuth === 'book' && lawyer && offer) go('book');
     else searchCatalog({});
   }
-  async function book() {
+  async function book(acceptOverlap = false) {
     if (!offer || !selectedTime || !reviewing || pending) return;
     setPending(true); setError('');
     try {
       const path = page === 'repeat' && moving ? `/bookings/${moving.id}/repeat/${repeatId}/slots` :
         page === 'reschedule' && moving ? `/bookings/${moving.id}/reschedule` : '/bookings';
-      await api(path, { offerId: offer.id, startAt: selectedTime });
+      await api(path, {
+        offerId: offer.id,
+        startAt: selectedTime,
+        ...(page === 'book' && acceptOverlap && error === 'CLIENT_TIME_OVERLAP' ? { acceptClientOverlap: true } : {}),
+      });
       const outcome = page === 'repeat' ? 'repeat' : page === 'reschedule' ? 'moved' : 'booked';
-      go('account'); setMessage(outcome);
+      go(page === 'book' ? 'account' : bookingReturnPage.current); setMessage(outcome);
     } catch (reason) {
       report(reason);
       if (reason instanceof ApiError && reason.message === 'SLOT_TAKEN') {
@@ -522,8 +572,22 @@ function App() {
       [profile.user.name, profile.specialization, profile.specializationEn, profile.description, profile.descriptionEn,
         item.service?.category.name, item.service?.category.nameEn, item.service?.description, item.service?.descriptionEn, item.name, item.nameEn]
         .join(' ').toLowerCase().includes(query.trim().toLowerCase()));
-    return offers.length ? [{ profile, offer: offers[0] }] : [];
+    const lowestOffer = offers.reduce<Offer | undefined>(
+      (lowest, item) => !lowest || Number(item.price) < Number(lowest.price) ? item : lowest, undefined);
+    return lowestOffer ? [{ profile, offer: lowestOffer }] : [];
   });
+  if (catalogSort === 'experience') {
+    shown.sort((left, right) => right.profile.years - left.profile.years);
+  } else if (catalogSort) {
+    const direction = catalogSort === 'price-asc' ? 1 : -1;
+    shown.sort((left, right) => direction * (Number(left.offer.price) - Number(right.offer.price)));
+  }
+  const catalogPageCount = Math.ceil(shown.length / catalogPageSize);
+  const currentCatalogPage = Math.min(catalogPage, Math.max(1, catalogPageCount));
+  const catalogPageStart = (currentCatalogPage - 1) * catalogPageSize;
+  useEffect(() => {
+    if (page === 'catalog' && profiles && catalogPage !== currentCatalogPage) setCatalogPage(currentCatalogPage);
+  }, [page, profiles, catalogPage, currentCatalogPage]);
   const status = (key: string) => ({
     PENDING: t('Очікує підтвердження', 'Awaiting confirmation'), CONFIRMED: t('Підтверджено', 'Confirmed'),
     REJECTED: t('Відхилено', 'Declined'), EXPIRED: t('Строк минув', 'Expired'),
@@ -537,12 +601,16 @@ function App() {
   const roleLabel = user?.role === 'ADMIN' ? t('Адміністратор', 'Administrator')
     : user?.role === 'LAWYER' ? t('Юрист', 'Lawyer') : t('Клієнт', 'Client');
   const accountDetails = isClient ? records?.filter(record => record.id === highlighted) : records;
-  const clientDetailsOpen = page === 'account' && isClient && !!accountDetails?.length;
+  const clientDetailsOpen = isBookingsPage(page) && isClient && !!accountDetails?.length;
+  function showClientBooking(id: number) {
+    setError('');
+    setCancelId(null);
+    setHighlighted(id);
+  }
   const refreshBookings = () => { setError(''); setRefresh(value => value + 1); };
 
   return <>
     <a className="skip-link" href="#main-content">{t('До основного вмісту', 'Skip to main content')}</a>
-    <ScreenHeading screen={page === 'auth' ? `auth-${register}` : page} language={language} />
     <header ref={siteHeader} id="site-top" className="top" onKeyDown={event => {
       if (event.key === 'Escape' && menuOpen) { setMenuOpen(false); menuToggle.current?.focus(); }
     }}><div className="shell bar">
@@ -554,18 +622,8 @@ function App() {
         }}><span aria-hidden="true" /></button>
       <nav className="site-nav" id="site-nav" data-open={menuOpen} aria-label={t('Основна навігація', 'Main navigation')}>
         <button className="quiet" aria-current={page === 'catalog' ? 'page' : undefined} onClick={() => searchCatalog({})}>{t('Каталог юристів', 'Lawyer directory')}</button>
-        <a className="site-nav-link" href="/#about-service" onClick={event => {
-          if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-          if (page === 'home') {
-            setMenuOpen(false);
-            scrollToHomeSection(event);
-          } else {
-            event.preventDefault();
-            go('home', '#about-service');
-          }
-        }}>{t('Про нас', 'About us')}</a>
         {user?.role === 'ADMIN' && <button className="quiet" aria-current={page === 'admin' ? 'page' : undefined} onClick={() => go('admin')}>{t('Адміністрування', 'Administration')}</button>}
-        {user && user.role !== 'ADMIN' && <button className="quiet" aria-current={page === 'account' ? 'page' : undefined} onClick={() => go('account')}>{user.role === 'LAWYER' ? t('Заявки', 'Requests') : t('Мої записи', 'My bookings')}</button>}
+        {user && user.role !== 'ADMIN' && <button className="quiet" aria-current={page === 'account' ? 'page' : undefined} onClick={() => go('account')}>{user.role === 'LAWYER' ? t('Заявки', 'Requests') : t('Календар записів', 'Booking calendar')}</button>}
         {user?.role === 'LAWYER' && <button className="quiet" aria-current={page === 'schedule' ? 'page' : undefined} onClick={() => go('schedule')}>{t('Графік', 'Schedule')}</button>}
         {user?.role === 'LAWYER' && <button className="quiet" aria-current={page === 'professional' ? 'page' : undefined} onClick={() => go('professional')}>{t('Профіль і послуги', 'Profile and services')}</button>}
         {user?.role === 'CLIENT' && <button className="quiet" aria-current={page === 'application' ? 'page' : undefined} onClick={() => go('application')}>{t('Стати юристом', 'Become a lawyer')}</button>}
@@ -592,9 +650,15 @@ function App() {
               setMenuOpen(false);
               setProfileOpen(value => !value);
             }}>
+            <Avatar url={user.avatarUrl} className="header-avatar" />
             <span className="header-user"><strong>{user.name}</strong><span>{roleLabel}</span></span>
           </button>
           <div id="header-profile-panel" className="header-profile-panel" hidden={!profileOpen}>
+            {isClient && <button type="button" className="quiet" aria-current={page === 'client-bookings' ? 'page' : undefined}
+              onClick={() => {
+                if (page === 'client-bookings') profileToggle.current?.focus();
+                go('client-bookings');
+              }}>{t('Мої записи', 'My bookings')}</button>}
             <button type="button" className="quiet" onClick={() => {
               if (page === 'settings') profileToggle.current?.focus();
               go('settings');
@@ -616,6 +680,8 @@ function App() {
     </div></header>
     <main id="main-content" tabIndex={-1} className={page === 'home' ? 'home-main' :
       `shell content${clientCalendarPage ? ' calendar-page client-calendar-content' : schedulePage ? ' calendar-page schedule-content' : ''}`}>
+      <Suspense fallback={<p role="status">{t('Завантаження…', 'Loading…')}</p>}>
+      <ScreenHeading screen={page === 'auth' ? `auth-${register}` : page} language={language} />
       {error && !bookingPage && !clientDetailsOpen && <p className="error" role="alert">{errorText(error)}</p>}
       {message && <p className="feedback" role="status">{message === 'moved'
         ? t('Пропозицію надіслано. Поточний запис діє до погодження нового часу.', 'Proposal sent. The current booking stays in place until the new time is accepted.')
@@ -636,28 +702,42 @@ function App() {
           <aside className="panel directory-filters" aria-labelledby="directory-filters-title">
             <div className="directory-filter-head">
               <h2 id="directory-filters-title">{t('Фільтри', 'Filters')}</h2>
-              {(query || area || service || format) && <button type="button" className="quiet directory-clear" onClick={() => { setQuery(''); setArea(''); setService(''); setFormat(''); }}>{t('Скинути фільтри', 'Clear filters')}</button>}
+              {(query || area || service || format) && <button type="button" className="quiet directory-clear" onClick={() => applyCatalogFilters({})}>{t('Скинути фільтри', 'Clear filters')}</button>}
             </div>
             <label className="directory-name-filter">{t('Ім’я або послуга', 'Name or service')}
               <span className="directory-search">
-                <input type="search" placeholder={t('Наприклад, сімейне право', 'For example, family law')} value={query} onChange={event => setQuery(event.target.value)} />
+                <input type="search" placeholder={t('Наприклад, сімейне право', 'For example, family law')} value={query} onChange={event => { setQuery(event.target.value); setCatalogPage(1); }} />
               </span>
             </label>
-            <label>{t('Напрям', 'Practice area')}<select value={area} onChange={event => setArea(event.target.value)}>
+            <label>{t('Напрям', 'Practice area')}<select value={area} onChange={event => { setArea(event.target.value); setCatalogPage(1); }}>
               <option value="">{t('Усі напрями', 'All areas')}</option>
               {categories.map(category => <option key={category.id} value={category.id}>{localized(t, category)}</option>)}
             </select></label>
-            <label>{t('Послуга', 'Service')}<select value={service} onChange={event => setService(event.target.value)}>
+            <label>{t('Послуга', 'Service')}<select value={service} onChange={event => { setService(event.target.value); setCatalogPage(1); }}>
               <option value="">{t('Усі послуги', 'All services')}</option>{allOffers.map(item => <option key={item.name} value={item.name}>{named(t, item)}</option>)}
             </select></label>
-            <label>{t('Формат', 'Format')}<select value={format} onChange={event => setFormat(event.target.value)}>
+            <label>{t('Формат', 'Format')}<select value={format} onChange={event => { setFormat(event.target.value); setCatalogPage(1); }}>
               <option value="">{t('Будь-який формат', 'Any format')}</option><option value="online">{fmt('online')}</option><option value="offline">{fmt('offline')}</option>
             </select></label>
           </aside>
           <section className="directory-results" aria-labelledby="directory-results-title">
             <div className="directory-results-head">
-              <h2 id="directory-results-title">{t('Результати пошуку', 'Search results')}</h2>
-              {profiles && <p className="directory-count" aria-live="polite">{t(`Знайдено ${shown.length}`, `${shown.length} found`)}</p>}
+              <h2 id="directory-results-title" ref={catalogResults} tabIndex={-1}>{t('Результати пошуку', 'Search results')}</h2>
+              {profiles && <div className="directory-results-controls">
+                <p className="visually-hidden" aria-live="polite">{t(`Знайдено ${shown.length}`, `${shown.length} found`)}</p>
+                <label>
+                  <span id="directory-sort-label" className="visually-hidden">{t('Сортування', 'Sort by')}</span>
+                  <select value={catalogSort} aria-labelledby="directory-sort-label" onChange={event => {
+                    setCatalogSort(readCatalogSort(event.currentTarget.value));
+                    setCatalogPage(1);
+                  }}>
+                    <option value="">{t('За замовчуванням', 'Default')}</option>
+                    <option value="price-asc">{t('Спочатку дешевші', 'Lowest price first')}</option>
+                    <option value="price-desc">{t('Спочатку дорожчі', 'Highest price first')}</option>
+                    <option value="experience">{t('Спочатку досвідченіші', 'Most experienced first')}</option>
+                  </select>
+                </label>
+              </div>}
             </div>
             {catalogError ? <div className="panel directory-state">
               <p role="alert">{t('Каталог тимчасово недоступний.', 'The directory is temporarily unavailable.')}</p>
@@ -668,13 +748,13 @@ function App() {
                 {(query || area || service || format) && <p>{t('Спробуйте змінити напрям, послугу або формат.', 'Try changing your practice area, service or format.')}</p>}
               </div> :
                 <div className="directory-cards">
-                  {shown.map(({ profile, offer: sample }) => {
+                  {shown.slice(catalogPageStart, catalogPageStart + catalogPageSize).map(({ profile, offer: sample }) => {
                     const category = sample.service ? localized(t, sample.service.category) : t(profile.area, profile.areaEn);
                     const specialization = t(profile.specialization, profile.specializationEn).trim();
                     const distinctSpecialization = specialization.length > 0 && specialization.localeCompare(category.trim(), locale, { sensitivity: 'accent' }) !== 0;
                     return <article className="panel directory-result" key={profile.id}>
                       <header className="directory-identity">
-                        <span className="avatar directory-avatar" aria-hidden="true" />
+                        <Avatar url={profile.user.avatarUrl} className="directory-avatar" />
                         <div>
                           <h3>{profile.user.name}</h3>
                           <p className="directory-practice">{category}</p>
@@ -695,13 +775,15 @@ function App() {
                     </article>;
                   })}
                 </div>}
+            {!catalogError && profiles && <LawyerPagination currentPage={currentCatalogPage} pageCount={catalogPageCount}
+              changePage={changeCatalogPage} t={t} />}
           </section>
         </div>
       </section>}
       {page === 'profile' && lawyer && <section className="lawyer-profile" aria-labelledby="profile-title">
         <button type="button" className="quiet directory-back" onClick={() => go('catalog')}>{t('До каталогу', 'Back to catalog')}</button>
         <header className="directory-profile-header">
-          <span className="avatar directory-profile-avatar" aria-hidden="true" />
+          <Avatar url={lawyer.user.avatarUrl} className="directory-profile-avatar" />
           <div>
             <h1 id="profile-title">{lawyer.user.name}</h1>
             <p className="directory-specialization">{t(lawyer.specialization, lawyer.specializationEn)}</p>
@@ -730,6 +812,10 @@ function App() {
           <section className="directory-profile-about" aria-labelledby="profile-about-title">
             <h2 id="profile-about-title">{t('Про юриста', 'About the lawyer')}</h2>
             <p>{t(lawyer.description, lawyer.descriptionEn)}</p>
+            {!!lawyer.consultationLanguages?.length && <>
+              <h3>{t('Мови консультацій', 'Consultation languages')}</h3>
+              <p>{consultationLanguageLabels(t, lawyer.consultationLanguages).join(', ')}</p>
+            </>}
           </section>
         </div>
       </section>}
@@ -768,23 +854,37 @@ function App() {
         service={named(t, offer)} format={fmt(offer.format)} duration={offer.duration} price={price(offer.price)}
         previousTime={page === 'reschedule' && moving ? time(moving.startAt, true) : undefined}
         date={date} times={times} selectedTime={selectedTime} calendarDate={calendarDate} time={time}
-        error={error ? errorText(error) : ''} pending={pending}
-        reviewing={reviewing} review={setReviewing}
+        error={error && error !== 'CLIENT_TIME_OVERLAP' ? errorText(error) : ''} pending={pending}
+        overlapWarning={page === 'book' && error === 'CLIENT_TIME_OVERLAP'}
+        reviewing={reviewing} review={value => { setReviewing(value); setError(''); }}
         changeDate={value => {
           setDate(value); setSelectedTime(''); setTimes(null); setError(''); setReviewing(false);
         }}
         pickTime={value => { setSelectedTime(value); setError(''); }}
         retry={() => { setError(''); setRefresh(value => value + 1); }}
-        back={() => go(page === 'book' ? 'profile' : 'account')}
+        back={() => go(page === 'book' ? 'profile' : bookingReturnPage.current)}
         submit={book} />}
       {page === 'schedule' && user?.role === 'LAWYER' && <Schedule api={api} t={t} errorText={errorText} />}
-      {page === 'professional' && user?.role === 'LAWYER' && <Professional {...workspace} />}
-      {page === 'application' && user?.role === 'CLIENT' && <LawyerApplication {...workspace} applicantName={user.name} />}
+      {page === 'professional' && user?.role === 'LAWYER' && <Professional {...workspace}
+        accountName={user.name} avatarUrl={user.avatarUrl} openAvatarSettings={() => {
+          go('settings');
+          window.history.replaceState(null, '', '/settings#personal');
+        }} />}
+      {page === 'application' && user?.role === 'CLIENT' && <LawyerApplication {...workspace}
+        applicantName={user.name} avatarUrl={user.avatarUrl} />}
       {page === 'notifications' && user && <Notifications {...workspace} openBooking={openBooking} />}
       {page === 'help' && <Help t={t} />}
       {page === 'settings' && user && <Settings
         t={t} api={api} formatError={reason => errorText(reason instanceof ApiError ? reason.message : 'NETWORK')}
         language={language} changeLanguage={changeLanguage} theme={theme} changeTheme={changeTheme}
+        avatarUrl={user.avatarUrl}
+        onAvatarSaved={avatarUrl => {
+          setUser(current => current?.id === user.id ? { ...current, avatarUrl } : current);
+          if (user.role === 'LAWYER') {
+            setHomePage(1);
+            setRefresh(value => value + 1);
+          }
+        }}
         openProfessional={user.role === 'LAWYER' ? () => go('professional') : undefined}
         onProfileSaved={name => setUser(current => current?.id === user.id ? { ...current, name } : current)} />}
       {page === 'settings' && !user && <section className="stack workspace-page">
@@ -797,8 +897,9 @@ function App() {
         </div> : <p role="status">{t('Завантажуємо налаштування…', 'Loading settings…')}</p>}
       </section>}
       {page === 'admin' && user?.role === 'ADMIN' && <Administration {...workspace} />}
-      {page === 'account' && <section className={isClient ? 'stack workspace-page client-bookings' : 'stack workspace-page'}>
-        {isClient ? <h1 className="visually-hidden">{t('Мої консультації', 'My consultations')}</h1> :
+      {isBookingsPage(page) && <section className={isClient ? 'stack workspace-page client-bookings' : 'stack workspace-page'}>
+        {clientCalendarPage ? <h1 className="visually-hidden">{t('Календар записів', 'Booking calendar')}</h1> : isClient ?
+          <div className="page-head"><h1>{t('Мої записи', 'My bookings')}</h1></div> :
           <div className="page-head"><h1>{t('Заявки на консультації', 'Consultation requests')}</h1></div>}
         {user?.role === 'LAWYER' && <div className="workspace-tabs" role="group" aria-label={t('Заявки на консультації', 'Consultation requests')}>
           <button className="outline" aria-pressed={accountView === 'list'} onClick={() => setAccountView('list')}>{t('Список заявок', 'Request list')}</button>
@@ -807,11 +908,8 @@ function App() {
         {records === null ? <p role="status">{error ? errorText(error) : t('Завантажуємо записи…', 'Loading bookings…')}</p> :
           user?.role === 'LAWYER' && accountView === 'calendar' ? <Calendar records={records.filter(record => record.clientId !== user.id)} t={t} status={status} open={openBooking} /> :
           <>
-          {isClient && <ClientCalendar records={records} t={t} status={status} selectedId={highlighted} open={id => {
-            setError('');
-            setCancelId(null);
-            setHighlighted(id);
-          }} />}
+          {clientCalendarPage && <ClientCalendar records={records} t={t} status={status} selectedId={highlighted} open={showClientBooking} />}
+          {page === 'client-bookings' && isClient && <ClientBookingList records={records} t={t} status={status} format={fmt} open={showClientBooking} />}
           {accountDetails?.length ? <div className={isClient ? 'client-booking-detail-slot' : 'stack account-bookings-list'} role={isClient ? undefined : 'list'}>{accountDetails.map(record => {
           const asProvider = user?.role === 'LAWYER' && record.clientId !== user.id;
           const proposal = record.reschedules[0];
@@ -922,6 +1020,7 @@ function App() {
           </>}
         {!isClient && <button type="button" className="outline back" onClick={refreshBookings}>{t('Оновити список', 'Refresh list')}</button>}
       </section>}
+      </Suspense>
     </main>
     {page === 'home' ? <HomeFooter t={t} hasAreas={!!homeDirectory?.categories.length}
       openCatalog={() => searchCatalog({})} joinLawyers={joinLawyers} openHelp={() => go('help')} /> :

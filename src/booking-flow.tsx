@@ -20,11 +20,12 @@ type BookingFlowProps = {
   time: (value: string, full?: boolean) => string;
   error: string;
   pending: boolean;
+  overlapWarning: boolean;
   changeDate: (value: string) => void;
   pickTime: (value: string) => void;
   retry: () => void;
   back: () => void;
-  submit: () => void;
+  submit: (acceptOverlap: boolean) => void;
   reviewing: boolean;
   review: (value: boolean) => void;
 };
@@ -115,10 +116,16 @@ export function BookingFlow(props: BookingFlowProps) {
           : mode === 'reschedule'
             ? t('Поточний запис діє, доки інший учасник не погодить новий час.', 'The current booking stays in place until the other participant accepts the new time.')
             : t('Запропонований час буде зарезервовано до рішення іншого учасника.', 'The proposed time is held until the other participant decides.')}</p>
+        {props.overlapWarning && <p id="booking-overlap-warning" className="booking-review-note booking-overlap-warning" role="alert">{t(
+          'Цей час перетинається з іншою вашою консультацією або заявкою. Усе одно записатися?',
+          'This time overlaps another consultation or booking request of yours. Book anyway?',
+        )}</p>}
         <div className="actions booking-actions">
-          <button type="button" className="primary" disabled={pending} onClick={props.submit}>{pending
+          <button type="button" className="primary" disabled={pending} onClick={() => props.submit(props.overlapWarning)}
+            aria-describedby={props.overlapWarning ? 'booking-overlap-warning' : undefined}>{pending
             ? t('Надсилаємо…', 'Sending…')
-            : mode === 'book' ? t('Подати заявку', 'Submit request') : t('Запропонувати час', 'Propose the time')}</button>
+            : props.overlapWarning ? t('Все одно записатися', 'Book anyway')
+              : mode === 'book' ? t('Подати заявку', 'Submit request') : t('Запропонувати час', 'Propose the time')}</button>
           <button type="button" className="quiet" disabled={pending} onClick={() => setReviewing(false)}>{t('Змінити дату або час', 'Change date or time')}</button>
         </div>
       </section> : <section className="booking-content">

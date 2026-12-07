@@ -28,6 +28,10 @@
 }
 .directory-filters label, .directory-auth-form label { font-size: .9375rem; gap: 6px; }
 .directory-filters select { text-overflow: ellipsis; }
+:is(.directory-filters, .directory-results-controls) :is(input, select):focus-visible { outline-color: var(--warm-ink); outline-offset: 2px; }
+@media (forced-colors: active) {
+  :is(.directory-filters, .directory-results-controls) :is(input, select):focus-visible { outline-color: Highlight; }
+}
 .directory-search { position: relative; display: block; }
 .directory-search input { padding-inline-start: 36px; }
 .directory-search::before, .directory-search::after {
@@ -55,7 +59,8 @@
 .directory-results { gap: 14px; }
 .directory-results-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px 16px; flex-wrap: wrap; }
 .directory-results-head h2 { font: 400 clamp(1.375rem, 3vw, 1.875rem)/1.2 var(--display); }
-.directory-count { font-size: .9375rem; font-variant-numeric: tabular-nums; }
+.directory-results-controls { min-width: 0; }
+.directory-results-controls select { width: auto; max-width: 100%; }
 .directory-state { min-height: 112px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 8px; }
 .directory-cards {
   display: grid;
@@ -104,7 +109,12 @@
 }
 .directory-result-action .directory-link { color: var(--accent); border-color: transparent; background: transparent; padding-inline: 8px; }
 .directory-result-action .directory-link:hover:enabled { border-color: var(--line); background: var(--wash); }
-.directory-result-action strong, .directory-offer-price {
+.directory-result-action strong {
+  font: 400 1.25rem/1.2 Cambria, "Times New Roman", serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  overflow-wrap: anywhere;
+}
+.directory-offer-price {
   font: 400 1.25rem/1.2 var(--display);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;

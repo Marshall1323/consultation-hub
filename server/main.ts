@@ -13,6 +13,7 @@ import type { Prisma } from './generated/client';
 import { requireUser, sessionToken, user } from './access';
 import { DirectoryController } from './directory';
 import { AccountSettingsController } from './account-settings';
+import { AvatarController } from './avatar';
 import { notifyBooking } from './events';
 import { settleDue } from './lifecycle';
 import { publicDirectoryResponse } from './public-directory-cache';
@@ -28,8 +29,8 @@ const publicLawyers = { user: { blocked: false }, offers: { some: activeOffers }
 const homePageSize = 6;
 const profileFields = {
   id: true, area: true, areaEn: true, qualification: true, qualificationEn: true, years: true,
-  description: true, descriptionEn: true, user: { select: { name: true } },
-  specialization: true, specializationEn: true, category: true,
+  description: true, descriptionEn: true, user: { select: { name: true, avatarUrl: true } },
+  specialization: true, specializationEn: true, category: true, consultationLanguages: true,
   offers: { where: activeOffers, include: { service: { include: { category: true } } }, orderBy: { id: 'asc' as const } },
 };
 const withBooking = {
@@ -72,33 +73,44 @@ async function newSession(account: { id: number; email: string; passwordHash: st
   response.setHeader('Set-Cookie', cookie(token, lifetime));
 }
 
+async function occupiedIntervals(
+  tx: Prisma.TransactionClient, participants: Prisma.BookingWhereInput, start: Date, end: Date, now: number,
+) {
+  const dateFilter = {
+    startAt: { lt: end },
+    endAt: { gt: start },
+  };
+  const activeReserve = { status: 'PENDING', expiresAt: { gt: new Date(now) } } as const;
+  const [busy, proposals, repeats] = await Promise.all([
+    tx.booking.findMany({ where: {
+      AND: [participants, { OR: [{ status: 'CONFIRMED' }, activeReserve] }],
+      ...dateFilter,
+    }, select: { startAt: true, endAt: true } }),
+    tx.rescheduleRequest.findMany({ where: {
+      booking: { ...participants, status: 'CONFIRMED' }, ...activeReserve, ...dateFilter,
+    }, select: { startAt: true, endAt: true } }),
+    tx.repeatConsultationRequest.findMany({ where: {
+      booking: participants, ...activeReserve, ...dateFilter,
+    }, select: { startAt: true, endAt: true } }),
+  ]);
+  return [...busy, ...proposals, ...repeats].flatMap(b => b.startAt && b.endAt ? [{ start: +b.startAt, end: +b.endAt }] : []);
+}
+
+async function lockClientCalendar(tx: Prisma.TransactionClient, clientId: number) {
+  // Acquire this lock after the existing lawyer lock. It serializes reservations across different lawyers.
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${clientId} FOR NO KEY UPDATE`;
+}
+
 async function availability(tx: Prisma.TransactionClient, offerId: number, date: string, now: number, bookedDuration?: number) {
   const day = dateForSlots(date, now);
   if (!day) throw new BadRequestException('INVALID_DATE');
   const offer = await tx.offer.findFirst({ where: { id: offerId, ...(bookedDuration === undefined ? activeOffers : {}) } });
   if (!offer) throw new NotFoundException('OFFER_NOT_FOUND');
-  const dateFilter = {
-    startAt: { lt: day.plus({ days: 1 }).toJSDate() },
-    endAt: { gt: day.toJSDate() },
-  };
-  const [hours, busy, exceptions, proposals, repeats] = await Promise.all([
+  const [hours, exceptions, blocked] = await Promise.all([
     tx.workHours.findMany({ where: { lawyerId: offer.lawyerId, weekday: day.weekday }, include: { breaks: true } }),
-    tx.booking.findMany({ where: {
-      offer: { lawyerId: offer.lawyerId },
-      ...dateFilter,
-      OR: [{ status: 'CONFIRMED' }, { status: 'PENDING', expiresAt: { gt: new Date(now) } }],
-    }, select: { startAt: true, endAt: true } }),
     tx.scheduleException.findMany({ where: { lawyerId: offer.lawyerId, date: new Date(date + 'T00:00:00Z') } }),
-    tx.rescheduleRequest.findMany({ where: {
-      booking: { status: 'CONFIRMED', offer: { lawyerId: offer.lawyerId } }, status: 'PENDING',
-      expiresAt: { gt: new Date(now) }, ...dateFilter,
-    }, select: { startAt: true, endAt: true } }),
-    tx.repeatConsultationRequest.findMany({ where: {
-      booking: { offer: { lawyerId: offer.lawyerId } }, status: 'PENDING',
-      expiresAt: { gt: new Date(now) }, ...dateFilter,
-    }, select: { startAt: true, endAt: true } }),
+    occupiedIntervals(tx, { offer: { lawyerId: offer.lawyerId } }, day.toJSDate(), day.plus({ days: 1 }).toJSDate(), now),
   ]);
-  const blocked = [...busy, ...proposals, ...repeats].flatMap(b => b.startAt && b.endAt ? [{ start: +b.startAt, end: +b.endAt }] : []);
   return { offer, times: slots(day, hours, bookedDuration ?? offer.duration, blocked, now, exceptions) };
 }
 
@@ -138,7 +150,7 @@ class ConsultSlotController {
       const lawyers = await db.lawyerProfile.findMany({
         where: publicLawyers, orderBy: { id: 'asc' }, skip: (page - 1) * homePageSize, take: homePageSize,
         select: {
-          id: true, user: { select: { name: true } }, specialization: true, specializationEn: true, years: true,
+          id: true, user: { select: { name: true, avatarUrl: true } }, specialization: true, specializationEn: true, years: true,
           offers: { where: activeOffers, select: { name: true, nameEn: true, price: true, format: true } },
         },
       });
@@ -186,7 +198,7 @@ class ConsultSlotController {
       if (!account || account.blocked || !matchesPassword(password, account.passwordHash)) throw new UnauthorizedException('INVALID_CREDENTIALS');
     }
     await newSession(account, response);
-    return { id: account.id, name: account.name, role: account.role };
+    return { id: account.id, name: account.name, role: account.role, avatarUrl: account.avatarUrl };
   }
 
   @Post('logout')
@@ -199,7 +211,8 @@ class ConsultSlotController {
 
   @Get('offers/:id/slots')
   async times(@Param('id', ParseIntPipe) id: number, @Query('date') date: string, @Headers('cookie') raw?: string) {
-    if ((await requireUser(raw)).role !== 'CLIENT') throw new ForbiddenException('CLIENT_ONLY');
+    const actor = await requireUser(raw);
+    if (actor.role !== 'CLIENT') throw new ForbiddenException('CLIENT_ONLY');
     return (await availability(db, id, date, Date.now())).times;
   }
 
@@ -239,12 +252,18 @@ class ConsultSlotController {
       const offer = await tx.offer.findFirst({ where: { id: offerId, ...activeOffers } });
       if (!offer) throw new NotFoundException('OFFER_NOT_FOUND');
       await lockLawyer(tx, offer.lawyerId);
+      await lockClientCalendar(tx, actor.id);
       const now = Date.now();
       const { offer: current, times } = await availability(tx, offerId, startAt.setZone(zone).toISODate()!, now);
-      if (!times.includes(startAt.toJSDate().toISOString())) throw new ConflictException('SLOT_TAKEN');
+      const start = startAt.toJSDate();
+      const end = startAt.plus({ minutes: current.duration }).toJSDate();
+      if (!times.includes(start.toISOString())) throw new ConflictException('SLOT_TAKEN');
+      if (body.acceptClientOverlap !== true) {
+        const conflicts = await occupiedIntervals(tx, { clientId: actor.id }, start, end, now);
+        if (conflicts.length) throw new ConflictException('CLIENT_TIME_OVERLAP');
+      }
       const created = await tx.booking.create({ data: {
-        clientId: actor.id, offerId, startAt: startAt.toJSDate(),
-        endAt: startAt.plus({ minutes: current.duration }).toJSDate(),
+        clientId: actor.id, offerId, startAt: start, endAt: end,
         expiresAt: expiresAt(startAt.toMillis(), now), price: current.price, format: current.format,
       }, ...withBooking });
       await notifyBooking(tx, 'BOOKING_REQUESTED', created.id);
@@ -514,7 +533,7 @@ async function repeatSlotRequest(tx: Prisma.TransactionClient, bookingId: number
   return { duration: request.duration };
 }
 
-@Module({ controllers: [ConsultSlotController, DirectoryController, AccountSettingsController] })
+@Module({ controllers: [ConsultSlotController, DirectoryController, AccountSettingsController, AvatarController] })
 class AppModule {}
 
 const app = await NestFactory.create(AppModule);
