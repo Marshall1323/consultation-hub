@@ -1,0 +1,182 @@
+.client-calendar-month {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+}
+
+.client-calendar-month table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+}
+
+.client-calendar-month th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  padding: 10px 4px;
+  background: var(--directory-paper);
+  color: var(--muted);
+  font-size: .875rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.client-calendar-month th:first-child {
+  border-start-start-radius: 13px;
+}
+
+.client-calendar-month th:last-child {
+  border-start-end-radius: 13px;
+}
+
+.client-calendar-month td {
+  padding: 0;
+  border-block-start: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.client-calendar-month td + td {
+  border-inline-start: 1px solid var(--line);
+}
+
+.client-calendar-month td[data-adjacent=true] {
+  color: var(--muted);
+}
+
+.client-calendar-month td[data-today=true] {
+  background: var(--directory-inset);
+}
+
+.client-calendar-month tr:last-child td:first-child {
+  border-end-start-radius: 13px;
+}
+
+.client-calendar-month tr:last-child td:last-child {
+  border-end-end-radius: 13px;
+}
+
+.client-calendar-month-cell {
+  display: grid;
+  align-content: start;
+  min-height: 6.25rem;
+  min-width: 0;
+  padding: 4px;
+}
+
+.client-calendar-month .client-calendar-month-date {
+  display: grid;
+  place-items: center;
+  justify-self: start;
+  min-height: 44px;
+  width: 44px;
+  padding: 0;
+  color: var(--ink);
+  font-size: .9375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.client-calendar-month-date time,
+.client-calendar-month-adjacent {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  min-height: 28px;
+}
+
+.client-calendar-month-date[aria-current=date] time {
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.client-calendar-month-adjacent {
+  margin: 8px;
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.client-calendar-month-events {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 4px;
+  padding: 0 3px 4px;
+  margin: 0;
+  list-style: none;
+}
+
+.client-calendar-month-events li {
+  display: grid;
+  min-width: 0;
+}
+
+.client-calendar-month-overflow {
+  justify-self: start;
+  min-width: 44px;
+  min-height: 30px;
+  padding-inline: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.client-calendar-month-dots {
+  display: none;
+}
+
+@media (max-width: 56rem) {
+  .client-calendar-month-cell {
+    min-height: 0;
+    padding: 0;
+  }
+
+  .client-calendar-month .client-calendar-month-date,
+  .client-calendar-month-adjacent {
+    width: 100%;
+    min-width: 0;
+    min-height: 54px;
+    margin: 0;
+    border-radius: 5px;
+  }
+
+  .client-calendar-month .client-calendar-month-date {
+    grid-template-rows: 26px 8px;
+    align-content: center;
+    gap: 2px;
+  }
+
+  .client-calendar-month-date time {
+    width: 26px;
+    min-height: 26px;
+  }
+
+  .client-calendar-month-events {
+    display: none;
+  }
+
+  .client-calendar-month-dots {
+    display: flex;
+    justify-content: center;
+    gap: 3px;
+    grid-row: 2;
+  }
+
+  .client-calendar-month-dots span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--calendar-neutral);
+  }
+
+  .client-calendar-month-dots .pending {
+    background: var(--calendar-pending);
+  }
+
+  .client-calendar-month-dots .confirmed {
+    background: var(--calendar-confirmed);
+  }
+
+  .client-calendar-month-dots :is(.cancelled, .rejected) {
+    background: var(--calendar-cancelled);
+  }
+}

@@ -1,17 +1,37 @@
 {
-  "name": "consultation-booking-system",
-  "version": "0.1.0",
+  "name": "consultslot",
   "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "pnpm --parallel --filter ./apps/* dev",
-    "build": "pnpm --filter ./apps/server build && pnpm --filter ./apps/client build",
-    "typecheck": "pnpm --recursive typecheck",
-    "test": "pnpm --filter @consultation/server test",
-    "test:integration": "pnpm --filter @consultation/server test:integration",
-    "admin:create": "pnpm --filter @consultation/server admin:create",
-    "db:seed-demo": "pnpm --filter @consultation/server seed:demo",
-    "db:seed-showcase": "pnpm --filter @consultation/server seed:showcase",
-    "db:generate": "pnpm --filter @consultation/server prisma:generate",
-    "db:migrate": "pnpm --filter @consultation/server prisma:migrate"
+    "dev": "vite --host 127.0.0.1",
+    "api": "tsx server/main.ts",
+    "db:setup": "prisma migrate deploy && prisma generate && tsx server/seed.ts",
+    "build": "tsc --noEmit && vite build",
+    "test": "tsx --test server/slots.test.ts",
+    "test:full": "tsx scripts/full-smoke.ts"
+  },
+  "dependencies": {
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "@prisma/adapter-pg": "^7.0.0",
+    "@prisma/client": "^7.0.0",
+    "dotenv": "^17.0.0",
+    "luxon": "^3.7.0",
+    "pg": "^8.16.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/luxon": "^3.7.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "prisma": "^7.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^6.0.0",
+    "vite": "^7.0.0"
   }
 }

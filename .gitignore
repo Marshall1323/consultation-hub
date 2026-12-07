@@ -1,9 +1,5 @@
 node_modules/
 dist/
 .env
-.env.local
-coverage/
-.local/
-*.log
-*.tsbuildinfo
-.DS_Store
+server/generated/
+.hallmark/

@@ -1,0 +1,39 @@
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr);
+  gap: clamp(16px, 3vw, 32px);
+  align-items: start;
+}
+
+.settings-nav { display: grid; gap: 4px; padding: 8px; }
+.settings-nav button {
+  width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+  padding-inline: 12px;
+}
+.settings-nav button[aria-pressed=true] {
+  background: var(--wash);
+  border-color: var(--warm-ink);
+  color: var(--ink);
+}
+.settings-nav .settings-professional {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block-start: 4px;
+  border-block-start-color: var(--line);
+}
+
+.settings-panel { max-width: 46rem; gap: 18px; }
+.settings-panel h2 { font-size: 1.35rem; }
+.settings-panel > label, .settings-form { width: min(100%, 32rem); }
+.settings-form { gap: 16px; }
+.settings-form > p:not(.error, .feedback) { font-size: .9375rem; }
+
+@media (max-width: 42rem) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-nav .settings-professional { grid-column: 1 / -1; }
+}

@@ -1,0 +1,71 @@
+const baseProfiles = [
+  { email: 'olena@consultslot.test', name: 'Олена Коваль', area: 'Сімейне право', areaEn: 'Family law', years: 9,
+    description: 'Допомагаю з питаннями розірвання шлюбу, аліментів і сімейних домовленостей.',
+    descriptionEn: 'I advise on divorce, child support and family agreements.',
+    service: 'Консультація із сімейного права', serviceEn: 'Family law consultation', duration: 45, price: 900 },
+  { email: 'andrii@consultslot.test', name: 'Андрій Мельник', area: 'Трудове право', areaEn: 'Employment law', years: 7,
+    description: 'Консультую щодо трудових договорів, звільнення й оплати праці.',
+    descriptionEn: 'I advise on employment contracts, dismissal and pay.',
+    service: 'Консультація щодо трудового спору', serviceEn: 'Employment dispute consultation', duration: 60, price: 1100 },
+  { email: 'iryna@consultslot.test', name: 'Ірина Бондар', area: 'Цивільне право', areaEn: 'Civil law', years: 11,
+    description: 'Пояснюю умови цивільних договорів і допомагаю з майновими питаннями.',
+    descriptionEn: 'I review civil contracts and advise on property matters.',
+    service: 'Перевірка договору', serviceEn: 'Contract review', duration: 45, price: 850 },
+  { email: 'dmytro@consultslot.test', name: 'Дмитро Левченко', area: 'Нерухомість і земельне право', areaEn: 'Property and land law', years: 12,
+    description: 'Перевіряю документи на житло й землю, пояснюю умови купівлі та оренди.',
+    descriptionEn: 'I review property and land documents and explain purchase and lease terms.',
+    service: 'Перевірка документів на нерухомість', serviceEn: 'Property document review', duration: 60, price: 1450 },
+  { email: 'nataliia@consultslot.test', name: 'Наталія Шевченко', area: 'Спадкове право', areaEn: 'Inheritance law', years: 10,
+    description: 'Допомагаю розібратися з оформленням спадщини, заповітами та строками звернення.',
+    descriptionEn: 'I advise on inheritance procedures, wills and filing deadlines.',
+    service: 'Консультація щодо оформлення спадщини', serviceEn: 'Inheritance consultation', duration: 45, price: 1050 },
+  { email: 'maksym@consultslot.test', name: 'Максим Романюк', area: 'Господарське право', areaEn: 'Commercial law', years: 8,
+    description: 'Консультую підприємців щодо договорів, претензій і розрахунків із контрагентами.',
+    descriptionEn: 'I advise business owners on contracts, claims and payments between businesses.',
+    service: 'Консультація щодо договору для бізнесу', serviceEn: 'Business contract consultation', duration: 60, price: 1250 },
+  { email: 'svitlana@consultslot.test', name: 'Світлана Мороз', area: 'Податкове право', areaEn: 'Tax law', years: 13,
+    description: 'Пояснюю порядок оскарження податкових рішень і допомагаю підготувати відповідь на запит.',
+    descriptionEn: 'I explain how to appeal tax decisions and help prepare responses to tax enquiries.',
+    service: 'Консультація щодо податкового спору', serviceEn: 'Tax dispute consultation', duration: 60, price: 1600 },
+  { email: 'yurii@consultslot.test', name: 'Юрій Савчук', area: 'Захист прав споживачів', areaEn: 'Consumer protection', years: 6,
+    description: 'Допомагаю з поверненням товарів, гарантійними зверненнями й претензіями до виконавців послуг.',
+    descriptionEn: 'I advise on returns, warranty claims and complaints against service providers.',
+    service: 'Консультація щодо претензії продавцю', serviceEn: 'Consumer claim consultation', duration: 30, price: 700 },
+  { email: 'anastasiia@consultslot.test', name: 'Анастасія Гнатюк', area: 'Інтелектуальна власність', areaEn: 'Intellectual property', years: 9,
+    description: 'Консультую щодо торговельних марок, авторського права та ліцензійних договорів.',
+    descriptionEn: 'I advise on trademarks, copyright and licensing agreements.',
+    service: 'Консультація щодо торговельної марки', serviceEn: 'Trademark consultation', duration: 45, price: 1200 },
+  { email: 'viktor@consultslot.test', name: 'Віктор Кравець', area: 'Трудове право', areaEn: 'Employment law', years: 15,
+    description: 'Консультую щодо звільнення, заборгованості із зарплати та поновлення на роботі.',
+    descriptionEn: 'I advise on dismissals, unpaid wages and reinstatement.',
+    service: 'Консультація щодо звільнення', serviceEn: 'Dismissal consultation', duration: 45, price: 1150 },
+];
+
+const additionalNames = [
+  'Вікторія Кравчук', 'Богдан Лисенко', 'Марія Ткаченко', 'Тарас Олійник',
+  'Катерина Поліщук', 'Роман Бойко', 'Юлія Петренко', 'Денис Козак',
+  'Оксана Павленко', 'Сергій Клименко', 'Ганна Черненко', 'Олег Сидоренко',
+  'Лілія Руденко', 'Павло Марченко', 'Валерія Мазур', 'Іван Кучер',
+  'Софія Білан', 'Олексій Нечитайло', 'Дарина Литвин', 'Микола Сорока',
+  'Ніна Костенко', 'Артем Коломієць', 'Соломія Дубина', 'Євген Онищенко',
+  'Леся Ковальчук', 'Володимир Ільченко', 'Зоряна Шульга', 'Михайло Гончаренко',
+  'Аліна Степаненко', 'Назар Рибак', 'Людмила Король', 'Ігор Литвиненко',
+  'Діана Гордієнко', 'Ростислав Климчук', 'Віра Василенко', 'Вадим Захарченко',
+  'Яна Лук’яненко', 'Олександр Сніжко', 'Тетяна Гаврилюк', 'Данило Гуменюк',
+];
+
+const cities = ['Київ', 'Львів', 'Одеса', 'Дніпро', 'Харків', 'Вінниця', 'Черкаси', 'Полтава', 'Івано-Франківськ', 'Тернопіль'];
+
+const additionalProfiles = additionalNames.map((name, index) => ({
+  ...baseProfiles[index % baseProfiles.length],
+  email: `lawyer-demo-${index + 11}@consultslot.test`,
+  name,
+  years: 3 + (index * 7) % 19,
+  price: 750 + (index * 85) % 1050,
+}));
+
+export const demoLawyers = [...baseProfiles, ...additionalProfiles].map((record, index) => ({
+  ...record,
+  formats: index >= baseProfiles.length && index % 4 === 0 ? ['offline'] : ['online', 'offline'],
+  officeAddress: `м. ${cities[index % cities.length]}, демо-офіс №${index + 1}`,
+}));

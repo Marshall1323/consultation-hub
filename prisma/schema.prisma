@@ -1,0 +1,299 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../server/generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CLIENT
+  LAWYER
+  ADMIN
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  CANCELLED
+  COMPLETED
+  EXPIRED
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(CLIENT)
+  blocked      Boolean  @default(false)
+  sessions     Session[]
+  profile      LawyerProfile?
+  bookings     Booking[]
+  proposals    RescheduleRequest[]
+  repeatProposals RepeatConsultationRequest[]
+  notifications Notification[]
+  applications LawyerApplication[]
+  lawyerReviews LawyerApplication[] @relation("LawyerReview")
+  serviceReviews ServiceApplication[] @relation("ServiceReview")
+}
+
+model Session {
+  tokenHash String   @id
+  expiresAt DateTime @db.Timestamptz(3)
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model LawyerProfile {
+  id           Int       @id @default(autoincrement())
+  userId       Int       @unique
+  user         User      @relation(fields: [userId], references: [id])
+  area         String
+  areaEn       String
+  qualification String
+  qualificationEn String
+  years        Int
+  description  String
+  descriptionEn String
+  offers       Offer[]
+  hours        WorkHours[]
+  exceptions   ScheduleException[]
+  specialization String @default("")
+  specializationEn String @default("")
+  formats String[] @default([])
+  officeAddress String?
+  categoryId Int?
+  category LegalCategory? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  serviceApplications ServiceApplication[]
+}
+
+enum ScheduleExceptionKind {
+  DAY_OFF
+  UNAVAILABLE
+  EXTRA_HOURS
+}
+
+model ScheduleException {
+  id          Int                   @id @default(autoincrement())
+  lawyerId    Int
+  lawyer      LawyerProfile         @relation(fields: [lawyerId], references: [id], onDelete: Cascade)
+  date        DateTime              @db.Date
+  kind        ScheduleExceptionKind
+  startMinute Int?
+  endMinute   Int?
+  step        Int?
+  description String?
+
+  @@index([lawyerId, date])
+}
+
+model Offer {
+  id        Int           @id @default(autoincrement())
+  lawyerId  Int
+  lawyer    LawyerProfile @relation(fields: [lawyerId], references: [id])
+  name      String
+  nameEn    String
+  format    String
+  duration  Int
+  price     Decimal       @db.Decimal(10,2)
+  active    Boolean       @default(true)
+  bookings  Booking[]
+  serviceId Int?
+  service Service? @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@unique([lawyerId, serviceId, format])
+}
+
+model WorkHours {
+  id          Int           @id @default(autoincrement())
+  lawyerId    Int
+  lawyer      LawyerProfile @relation(fields: [lawyerId], references: [id])
+  weekday     Int
+  startMinute Int
+  endMinute   Int
+  step        Int
+  breaks      ScheduleBreak[]
+
+  @@unique([lawyerId, weekday, startMinute])
+}
+
+model ScheduleBreak {
+  id          Int       @id @default(autoincrement())
+  hoursId     Int
+  hours       WorkHours @relation(fields: [hoursId], references: [id], onDelete: Cascade)
+  startMinute Int
+  endMinute   Int
+}
+
+model Booking {
+  id        Int           @id @default(autoincrement())
+  clientId  Int
+  client    User          @relation(fields: [clientId], references: [id])
+  offerId   Int
+  offer     Offer         @relation(fields: [offerId], references: [id])
+  startAt   DateTime      @db.Timestamptz(3)
+  endAt     DateTime      @db.Timestamptz(3)
+  expiresAt DateTime      @db.Timestamptz(3)
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+  price     Decimal       @db.Decimal(10,2)
+  format    String
+  meeting   String?
+  status    BookingStatus @default(PENDING)
+  reschedules RescheduleRequest[]
+  repeatRequests RepeatConsultationRequest[]
+  previousBookingId Int?
+  previousBooking Booking? @relation("FollowingBooking", fields: [previousBookingId], references: [id], onDelete: Restrict)
+  followingBookings Booking[] @relation("FollowingBooking")
+  notifications Notification[]
+
+  @@index([offerId, startAt, endAt])
+  @@index([clientId, startAt])
+}
+
+enum RescheduleStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
+model RescheduleRequest {
+  id          Int              @id @default(autoincrement())
+  bookingId   Int
+  booking     Booking          @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  initiatorId Int
+  initiator   User             @relation(fields: [initiatorId], references: [id], onDelete: Restrict)
+  startAt     DateTime         @db.Timestamptz(3)
+  endAt       DateTime         @db.Timestamptz(3)
+  expiresAt   DateTime         @db.Timestamptz(3)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  status      RescheduleStatus @default(PENDING)
+  fromStartAt DateTime? @db.Timestamptz(3)
+
+  @@index([bookingId, createdAt])
+  @@index([status, startAt, endAt])
+}
+
+enum RepeatStatus {
+  NEEDS_DURATION
+  NEEDS_SLOT
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+model RepeatConsultationRequest {
+  id Int @id @default(autoincrement())
+  bookingId Int
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  initiatorId Int
+  initiator User @relation(fields: [initiatorId], references: [id], onDelete: Restrict)
+  duration Int?
+  meeting String?
+  startAt DateTime? @db.Timestamptz(3)
+  endAt DateTime? @db.Timestamptz(3)
+  expiresAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  status RepeatStatus
+
+  @@index([bookingId, id])
+  @@index([status, startAt, endAt])
+}
+
+model LegalCategory {
+  id Int @id @default(autoincrement())
+  name String @unique
+  nameEn String
+  description String @default("")
+  active Boolean @default(true)
+  profiles LawyerProfile[]
+  services Service[]
+  lawyerApplications LawyerApplication[]
+  serviceApplications ServiceApplication[]
+}
+
+model Service {
+  id Int @id @default(autoincrement())
+  categoryId Int
+  category LegalCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  name String
+  nameEn String
+  description String
+  descriptionEn String
+  offers Offer[]
+
+  @@unique([categoryId, name])
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model LawyerApplication {
+  id Int @id @default(autoincrement())
+  userId Int
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  categoryId Int
+  category LegalCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  specialization String
+  specializationEn String
+  qualification String
+  qualificationEn String
+  description String
+  descriptionEn String
+  years Int
+  formats String[] @default([])
+  officeAddress String?
+  status ReviewStatus @default(PENDING)
+  reviewNote String?
+  reviewerId Int?
+  reviewer User? @relation("LawyerReview", fields: [reviewerId], references: [id], onDelete: Restrict)
+  reviewedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, id])
+}
+
+model ServiceApplication {
+  id Int @id @default(autoincrement())
+  lawyerId Int
+  lawyer LawyerProfile @relation(fields: [lawyerId], references: [id], onDelete: Restrict)
+  categoryId Int
+  category LegalCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  name String
+  nameEn String
+  description String
+  descriptionEn String
+  duration Int
+  price Decimal @db.Decimal(10,2)
+  formats String[]
+  status ReviewStatus @default(PENDING)
+  reviewNote String?
+  reviewerId Int?
+  reviewer User? @relation("ServiceReview", fields: [reviewerId], references: [id], onDelete: Restrict)
+  reviewedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([lawyerId, id])
+}
+
+model Notification {
+  id Int @id @default(autoincrement())
+  userId Int
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookingId Int?
+  booking Booking? @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  kind String
+  readAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, createdAt])
+}
