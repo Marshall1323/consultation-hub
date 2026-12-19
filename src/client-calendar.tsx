@@ -78,8 +78,13 @@ export function ClientCalendar({ records, t, status, open, selectedId }: Calenda
   const [currentTime, setCurrentTime] = useState(() => new Date());
   const now = localParts(currentTime);
   const today = now.date;
-  const [activeDay, setActiveDay] = useState(today);
-  const [view, setView] = useState<CalendarView>('week');
+  const [activeDay, setActiveDay] = useState<string>(() => history.state?.calendarDay ?? today);
+  const [view, setView] = useState<CalendarView>(() => history.state?.calendarView ?? 'week');
+  useEffect(() => {
+    if (location.pathname === '/account') {
+      history.replaceState({ ...history.state, calendarDay: activeDay, calendarView: view }, '');
+    }
+  }, [activeDay, view]);
   const [activePreview, setActivePreview] = useState<CalendarPreview>(null);
   const [cardHeights, setCardHeights] = useState<Record<string, number>>({});
   const updateCardHeight = useCallback((key: string, height: number) => {

@@ -241,3 +241,11 @@
   .directory-offer-list li > div { overflow-wrap: anywhere; }
   .directory-offer-list .directory-link { grid-column: 1 / -1; justify-self: stretch; }
 }
+
+.directory-filters .filter-toggle { display: none; }
+@media (max-width: 690px) {
+  .directory-filters .filter-toggle { display: inline-flex; }
+  .directory-filter-head h2,
+  .directory-filters[data-open="false"] > label:not(.directory-name-filter) { display: none; }
+  .directory-name-filter { grid-column: 1 / -1; }
+}

@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, HttpCode, NotFoundException, Param, ParseIntPipe, Post } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, HttpCode, NotFoundException, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { consultationLanguages } from '../consultation-languages';
 import { requireUser } from './access';
 import { db } from './db';
@@ -284,8 +284,23 @@ export class DirectoryController {
   }
 
   @Get('admin/accounts')
-  async accounts(@Headers('cookie') raw?: string) {
+  async accounts(@Query() params: Record<string, string>, @Headers('cookie') raw?: string) {
     await requireUser(raw, 'ADMIN');
+    if (params.page !== undefined) {
+      const { role, status } = params;
+      const query = typeof params.q === 'string' ? params.q.trim() : '';
+      const textFilter = { contains: query.replace(/[\\%_]/g, char => '\\' + char), mode: 'insensitive' as const };
+      const where: Prisma.UserWhereInput = {
+        ...(role === 'LAWYER' || role === 'CLIENT' || role === 'ADMIN' ? { role } : {}),
+        ...(status === 'blocked' || status === 'active' ? { blocked: status === 'blocked' } : {}),
+        ...(query && { OR: [{ name: textFilter }, { email: textFilter }] }),
+      };
+      const total = await db.user.count({ where });
+      const pages = Math.max(1, Math.ceil(total / 20));
+      const page = Math.min(pages, Math.max(1, Math.floor(Number(params.page)) || 1));
+      const items = await db.user.findMany({ where, select: person, orderBy: { id: 'desc' }, skip: (page - 1) * 20, take: 20 });
+      return { total, pages, page, items };
+    }
     return db.user.findMany({ select: person, orderBy: { id: 'desc' } });
   }
 
@@ -304,18 +319,22 @@ export class DirectoryController {
   }
 
   @Get('admin/records')
-  async adminRecords(@Headers('cookie') raw?: string) {
+  async adminRecords(@Query('tab') tab?: string, @Query('detail') detail?: string, @Headers('cookie') raw?: string) {
     await requireUser(raw, 'ADMIN');
     await settleDue();
+    if (detail !== undefined && (!/^[1-9]\d*$/.test(detail) || Number(detail) > 2147483647)) throw new BadRequestException('INVALID_ID');
     const [bookings, schedules] = await Promise.all([
-      db.booking.findMany({
+      tab === 'schedules' ? [] : db.booking.findMany({
+        ...(detail && { where: { id: Number(detail) } }),
         include: {
           client: { select: person }, offer: { include: { lawyer: { include: { user: { select: person } } } } },
+          ...((tab !== 'bookings' || detail) && {
           reschedules: { orderBy: { id: 'desc' } }, repeatRequests: { orderBy: { id: 'desc' } },
           notifications: { select: { id: true, kind: true, createdAt: true }, distinct: ['kind', 'createdAt'], orderBy: { id: 'asc' } },
+          }),
         }, orderBy: { startAt: 'desc' },
       }),
-      db.lawyerProfile.findMany({
+      tab === 'bookings' ? [] : db.lawyerProfile.findMany({
         include: { user: { select: person }, hours: { include: { breaks: true }, orderBy: [{ weekday: 'asc' }, { startMinute: 'asc' }] },
           exceptions: { orderBy: { date: 'asc' } }, offers: { include: { service: { include: { category: true } } } } },
         orderBy: { id: 'asc' },

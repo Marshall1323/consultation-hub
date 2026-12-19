@@ -22,6 +22,7 @@ type BookingFlowProps = {
   pending: boolean;
   overlapWarning: boolean;
   changeDate: (value: string) => void;
+  nextDay: () => Promise<string | null>;
   pickTime: (value: string) => void;
   retry: () => void;
   back: () => void;
@@ -70,7 +71,22 @@ export function BookingFlow(props: BookingFlowProps) {
     review(value);
   }
 
+  const [search, setSearch] = useState<'idle' | 'busy' | 'empty' | 'error'>('idle');
+  const request = useRef(0);
+  useEffect(() => () => { request.current++; }, []);
+  async function findDay() {
+    const id = ++request.current;
+    setSearch('busy');
+    try {
+      const result = await props.nextDay();
+      if (id !== request.current) return;
+      if (result) chooseDate(result);
+      else setSearch('empty');
+    } catch { if (id === request.current) setSearch('error'); }
+  }
   function chooseDate(value: string) {
+    request.current++;
+    setSearch('idle');
     if (value) {
       const offset = Math.round((Date.parse(value) - Date.parse(calendarDate(0))) / 86400000);
       if (offset >= 0 && offset <= 30) setWeek(Math.floor(offset / 7) * 7);
@@ -166,7 +182,14 @@ export function BookingFlow(props: BookingFlowProps) {
                     {start}–{end}
                   </button>;
                 })}
-              </div> : <p className="booking-time-message">{t('На цю дату вільних годин немає. Оберіть інший день.', 'No times are available. Choose another day.')}</p>}
+              </div> : <div className="booking-time-message stack" role="status">
+                <p>{search === 'empty' ? t('Вільного часу немає до ', 'No availability through ') + fullDate(calendarDate(30))
+                  : search === 'error' ? t('Не вдалося перевірити час. Спробуйте ще раз.', 'Unable to check availability. Please retry.')
+                  : t('На цю дату вільних годин немає.', 'No times available on this day.')}</p>
+                {search !== 'empty' && date < calendarDate(30) && <button className="outline" type="button" disabled={search === 'busy'} onClick={findDay}>
+                  {search === 'busy' ? t('Шукаємо…', 'Searching…') : t('Найближчий вільний день', 'Next available day')}
+                </button>}
+              </div>}
           </div>
         </div>
         <div className="actions booking-actions"><button type="button" className="primary" disabled={!selectedTime || times === null} onClick={() => setReviewing(true)}>{t('До перевірки заявки', 'Review request')}</button></div>

@@ -41,12 +41,32 @@ function dateTime(t: Translate, value: string) {
   }).format(new Date(value));
 }
 
+function useTab<T extends string>(key: string, options: readonly T[]) {
+  const read = () => options.find(item => new URLSearchParams(location.search).get(key) === item) ?? options[0];
+  const [tab, select] = useState<T>(read);
+  useEffect(() => {
+    const restore = () => select(read());
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, [key]);
+  function change(value: T) {
+    if (tab === value) return;
+    const url = new URL(location.href);
+    url.searchParams.set(key, value);
+    if (key === 'tab') url.searchParams.delete('view');
+    history.pushState(null, '', url);
+    select(value);
+  }
+  return [tab, change] as const;
+}
+
 function usePage<T>(api: Api, path: string) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
+  useEffect(() => { setData(null); setError(''); setSaved(false); }, [path]);
   useEffect(() => {
     let active = true;
     api<T>(path).then(value => { if (active) setData(value); }).catch(reason => {
@@ -339,7 +359,7 @@ export function Professional(props: WorkspaceProps & {
   const state = usePage<Profile>(api, '/professional');
   const categories = usePage<Category[]>(api, '/categories');
   const catalog = usePage<Service[]>(api, '/services');
-  const [tab, setTab] = useState<'profile' | 'offers'>('profile');
+  const [tab, setTab] = useTab('tab', ['profile', 'offers'] as const);
   const [action, setAction] = useState<'catalog' | 'request' | number | null>(null);
   const profile = state.data;
   return <section className="stack workspace-page">
@@ -433,8 +453,8 @@ type AdminSchedule = {
 
 export function Administration(props: WorkspaceProps) {
   const { t } = props;
-  const [tab, setTab] = useState('reviews');
   const labels = { reviews: t('Модерація', 'Review queue'), categories: t('Напрями', 'Practice areas'), accounts: t('Акаунти', 'Accounts'), records: t('Записи й розклади', 'Bookings and schedules') };
+  const [tab, setTab] = useTab('tab', Object.keys(labels));
   return <section className="stack workspace-page">
     <div className="page-head"><h1>{t('Адміністрування', 'Administration')}</h1></div>
     <div className="workspace-tabs" role="group" aria-label={t('Адміністрування', 'Administration')}>{Object.entries(labels).map(([key, title]) =>
@@ -449,7 +469,7 @@ export function Administration(props: WorkspaceProps) {
 function Reviews(props: WorkspaceProps) {
   const { api, t } = props;
   const state = usePage<{ lawyers: Review[]; services: Review[] }>(api, '/admin/reviews');
-  const [kind, setKind] = useState<'lawyer' | 'service'>('lawyer');
+  const [kind, setKind] = useTab('view', ['lawyer', 'service'] as const);
   const records = kind === 'lawyer' ? state.data?.lawyers : state.data?.services;
   async function submit(event: FormEvent<HTMLFormElement>, id: number) {
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
@@ -458,8 +478,8 @@ function Reviews(props: WorkspaceProps) {
   }
   return <>
     <div className="workspace-secondary-tabs" role="group" aria-label={t('Модерація', 'Review queue')}>
-      <button className="outline" aria-pressed={kind === 'lawyer'} onClick={() => setKind('lawyer')}>{t('Заявки на статус юриста', 'Lawyer applications')}</button>
-      <button className="outline" aria-pressed={kind === 'service'} onClick={() => setKind('service')}>{t('Заявки на послуги', 'Service applications')}</button>
+      <button className="outline" aria-pressed={kind === 'lawyer'} onClick={() => setKind('lawyer')}>{t('Заявки на статус юриста', 'Lawyer applications')} ({state.data?.lawyers.filter(item => item.status === 'PENDING').length ?? '…'})</button>
+      <button className="outline" aria-pressed={kind === 'service'} onClick={() => setKind('service')}>{t('Заявки на послуги', 'Service applications')} ({state.data?.services.filter(item => item.status === 'PENDING').length ?? '…'})</button>
     </div>
     <Feedback state={state} {...props} />
     {records?.length === 0 && <p className="panel">{t('Заявок поки немає.', 'There are no applications.')}</p>}
@@ -520,14 +540,46 @@ function Categories(props: WorkspaceProps) {
 
 function Accounts(props: WorkspaceProps) {
   const { api, t } = props;
-  const state = usePage<Person[]>(api, '/admin/accounts');
   const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
+  const [role, setRole] = useState('');
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
   const [confirm, setConfirm] = useState<number | null>(null);
-  const normalize = (value: string) => value.trim().toLowerCase();
-  const list = state.data?.filter(item => normalize(item.name + ' ' + item.email).includes(normalize(query)));
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(query.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const path = '/admin/accounts?' + new URLSearchParams({ page: String(page), role, status, q: search });
+  const state = usePage<{ items: Person[]; pages: number; page: number; total: number }>(api, path);
+  const list = state.data?.items;
+  const top = useRef<HTMLDivElement>(null);
+  function jump(target: number) {
+    setConfirm(null);
+    setPage(target);
+    top.current?.scrollIntoView({ block: 'start' });
+  }
+  const pager = state.data && state.data.pages > 1 && <div className="ux-pager">
+    <button className="outline" disabled={state.busy || state.data.page <= 1} onClick={() => jump(state.data!.page - 1)}>{t('Назад', 'Previous')}</button>
+    <span>{state.data.page} / {state.data.pages}</span>
+    <button className="outline" disabled={state.busy || state.data.page >= state.data.pages} onClick={() => jump(state.data!.page + 1)}>{t('Далі', 'Next')}</button>
+  </div>;
   return <>
+    <div className="ux-filters" ref={top}>
+      <label>{t('Пошук за ім’ям або поштою', 'Search by name or email')}<input type="search" value={query} onChange={event => { setQuery(event.target.value); setConfirm(null); setPage(1); }} /></label>
+      <label>{t('Роль', 'Role')}<select value={role} onChange={e => { setRole(e.target.value); setConfirm(null); setPage(1); }}>
+        <option value="">{t('Усі ролі','All roles')}</option>
+        {['CLIENT', 'LAWYER', 'ADMIN'].map(r => <option key={r} value={r}>{roleLabel(t, r)}</option>)}
+      </select></label>
+      <label>{t('Статус','Status')}<select value={status} onChange={e => { setStatus(e.target.value); setConfirm(null); setPage(1); }}>
+        <option value="">{t('Усі статуси','All statuses')}</option>
+        <option value="active">{t('Активні','Active')}</option>
+        <option value="blocked">{t('Заблоковані','Blocked')}</option>
+      </select></label>
+    </div>
     <Feedback state={state} {...props} />
-    <label className="workspace-filter">{t('Пошук за ім’ям або поштою', 'Search by name or email')}<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+    {state.data && <p role="status">{t('Знайдено акаунтів','Accounts found')} · {state.data.total}</p>}
+    {pager}
     {list?.length === 0 && <p className="panel">{t('Акаунтів не знайдено.', 'No accounts match your search.')}</p>}
     {list?.map(item => <article key={item.id} className="panel workspace-person">
       <div className="workspace-person-name"><h2>{item.name}</h2><p>{item.email}</p></div>
@@ -540,6 +592,7 @@ function Accounts(props: WorkspaceProps) {
         <button className="quiet" onClick={() => setConfirm(null)}>{t('Скасувати дію', 'Cancel action')}</button>
       </div> : <button className="outline" onClick={() => setConfirm(item.id)}>{item.blocked ? t('Розблокувати', 'Unblock') : t('Заблокувати', 'Block')}</button>}</div>}
     </article>)}
+    {pager}
   </>;
 }
 
@@ -605,8 +658,8 @@ function dateOnly(t: Translate, value: string) {
 
 function Records(props: WorkspaceProps) {
   const { api, t } = props;
-  const state = usePage<{ bookings: AdminRecord[]; schedules: AdminSchedule[] }>(api, '/admin/records');
-  const [tab, setTab] = useState<'bookings' | 'schedules'>('bookings');
+  const [tab, setTab] = useTab('view', ['bookings', 'schedules'] as const);
+  const state = usePage<{ bookings: AdminRecord[]; schedules: AdminSchedule[] }>(api, '/admin/records?tab=' + tab);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [detail, setDetail] = useState<number | null>(null);
@@ -640,37 +693,7 @@ function Records(props: WorkspaceProps) {
           <div><dt>{t('Юрист', 'Lawyer')}</dt><dd>{record.offer.lawyer.user.name}</dd></div>
         </dl>
         <div><button className="outline" aria-expanded={detail === record.id} onClick={() => setDetail(detail === record.id ? null : record.id)}>{t('Деталі запису', 'Booking details')}</button></div>
-        {detail === record.id && <div className="workspace-admin-detail">
-          <div className="workspace-meta">
-            <span>{t('Закінчення', 'End')} <time dateTime={record.endAt}>{dateTime(t, record.endAt)}</time></span>
-            <span>{formatLabel(t, record.format)}</span>
-            <strong>{record.price} {t('грн', 'UAH')}</strong>
-          </div>
-          {record.previousBookingId && <p>{t('Попередня консультація', 'Previous consultation')} #{record.previousBookingId}</p>}
-          {record.meeting && <p>{record.meeting}</p>}
-          <h3>{t('Історія', 'History')}</h3>
-          <ul className="workspace-admin-list">
-            {record.reschedules.map(item => <li key={'move' + item.id}>
-              <strong>{t('Перенесення', 'Reschedule')}</strong>
-              <div className="workspace-meta">
-                {item.fromStartAt && <span><time dateTime={item.fromStartAt}>{dateTime(t, item.fromStartAt)}</time> →</span>}
-                <time dateTime={item.startAt}>{dateTime(t, item.startAt)}</time>
-                <span>{reviewLabel(t, item.status)}</span>
-              </div>
-            </li>)}
-            {record.repeatRequests.map(item => <li key={'repeat' + item.id}>
-              <strong>{t('Повторна консультація', 'Follow-up')}</strong>
-              <div className="workspace-meta">
-                {item.startAt && <time dateTime={item.startAt}>{dateTime(t, item.startAt)}</time>}
-                <span>{reviewLabel(t, item.status)}</span>
-              </div>
-            </li>)}
-            {record.notifications.map(item => <li key={item.id}>
-              <strong>{eventLabel(t, item.kind)}</strong>
-              <time dateTime={item.createdAt}>{dateTime(t, item.createdAt)}</time>
-            </li>)}
-          </ul>
-        </div>}
+        {detail === record.id && <RecordDetail {...props} id={record.id} />}
       </article>)}
     </>}
     {tab === 'schedules' && <>
@@ -709,4 +732,42 @@ function Records(props: WorkspaceProps) {
       </article>}
     </>}
   </>;
+}
+
+function RecordDetail(props: WorkspaceProps & { id: number }) {
+  const { api, t, id } = props;
+  const state = usePage<{ bookings: AdminRecord[] }>(api, '/admin/records?tab=bookings&detail=' + id);
+  const record = state.data?.bookings[0];
+  if (!record) return <Feedback state={state} {...props} />;
+  return <div className="workspace-admin-detail">
+          <div className="workspace-meta">
+            <span>{t('Закінчення', 'End')} <time dateTime={record.endAt}>{dateTime(t, record.endAt)}</time></span>
+            <span>{formatLabel(t, record.format)}</span>
+            <strong>{record.price} {t('грн', 'UAH')}</strong>
+          </div>
+          {record.previousBookingId && <p>{t('Попередня консультація', 'Previous consultation')} #{record.previousBookingId}</p>}
+          {record.meeting && <p>{record.meeting}</p>}
+          <h3>{t('Історія', 'History')}</h3>
+          <ul className="workspace-admin-list">
+            {record.reschedules.map(item => <li key={'move' + item.id}>
+              <strong>{t('Перенесення', 'Reschedule')}</strong>
+              <div className="workspace-meta">
+                {item.fromStartAt && <span><time dateTime={item.fromStartAt}>{dateTime(t, item.fromStartAt)}</time> →</span>}
+                <time dateTime={item.startAt}>{dateTime(t, item.startAt)}</time>
+                <span>{reviewLabel(t, item.status)}</span>
+              </div>
+            </li>)}
+            {record.repeatRequests.map(item => <li key={'repeat' + item.id}>
+              <strong>{t('Повторна консультація', 'Follow-up')}</strong>
+              <div className="workspace-meta">
+                {item.startAt && <time dateTime={item.startAt}>{dateTime(t, item.startAt)}</time>}
+                <span>{reviewLabel(t, item.status)}</span>
+              </div>
+            </li>)}
+            {record.notifications.map(item => <li key={item.id}>
+              <strong>{eventLabel(t, item.kind)}</strong>
+              <time dateTime={item.createdAt}>{dateTime(t, item.createdAt)}</time>
+            </li>)}
+          </ul>
+        </div>;
 }

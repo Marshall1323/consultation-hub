@@ -38,6 +38,9 @@ try {
   const applicant = await request('/auth', undefined, { name: 'Новий юрист', email: `demo-${suffix}@example.test`, password: 'CheckedDemo123!', register: true });
   await request('/auth', undefined, { name: 'Duplicate', email: `demo-${suffix}@example.test`, password: 'CheckedDemo123!', register: true }, 409);
   const originalOffer = await db.lawyerService.findFirstOrThrow({ where: { format: 'online', lawyer: { user: { email: 'olena@consultslot.test' } } }, orderBy: { id: 'asc' } });
+  const accountPage = (await request('/admin/accounts?page=1&role=CLIENT&status=active&q=client%40consultslot.test', admin)).data;
+  assert.deepEqual(accountPage.items.map((item: { id: number }) => item.id), [clientSession.data.id]);
+  assert.equal(accountPage.total, 1);
   const past = new Date(Date.now() - 172800000);
   const applicantHistory = await db.booking.create({ data: {
     offerId: originalOffer.id, clientId: applicant.data.id, startAt: past, endAt: new Date(+past + 3600000),
@@ -50,6 +53,9 @@ try {
     applicantBookingSlots = (await request('/offers/' + originalOffer.id + '/slots?date=' + applicantBookingDate, applicant.cookie)).data;
   }
   assert.ok(applicantBookingSlots[0], 'A future slot is available for the promotion regression');
+  const precedingDay = new Date(Date.parse(applicantBookingDate) - 86400000).toISOString().slice(0, 10);
+  const next = await request('/offers/' + originalOffer.id + '/slots?date=' + precedingDay + '&next=1', applicant.cookie);
+  assert.equal(next.data.date, applicantBookingDate);
   const applicantBooking = (await request('/bookings', applicant.cookie, { offerId: originalOffer.id, startAt: applicantBookingSlots[0] }, 201)).data;
   const [persisted] = await db.$queryRaw<{ startMs: bigint }[]>`
     SELECT (extract(epoch FROM "startAt") * 1000)::bigint AS "startMs"
@@ -158,7 +164,14 @@ try {
   assert.equal(Number(listedOffer.price), 1000);
   await request('/professional/offers', lawyer, { serviceId: service.id, duration: 30, price: 800, formats: ['online'] }, 201);
   await request('/professional/offers', lawyer, { serviceId: service.id, duration: 30, price: 800, formats: ['online'] }, 409);
-  const records = (await request('/admin/records', admin)).data;
+  const summary = (await request('/admin/records?tab=bookings', admin)).data;
+  assert.equal(summary.schedules.length, 0);
+  assert.ok(summary.bookings.length > 0 && !('notifications' in summary.bookings[0]));
+  const detail = (await request('/admin/records?tab=bookings&detail=' + summary.bookings[0].id, admin)).data;
+  assert.equal(detail.bookings.length, 1);
+  assert.ok(Array.isArray(detail.bookings[0].notifications));
+  const records = (await request('/admin/records?tab=schedules', admin)).data;
+  assert.equal(records.bookings.length, 0);
   assert.ok(records.schedules.some((row: { offers: { id: number; duration: number }[] }) =>
     row.offers.some(offer => offer.id === online.id && offer.duration === 50)));
   assert.ok((await request('/home?page=1')).data.categories.some((row: { id: number }) => row.id === direction.id));

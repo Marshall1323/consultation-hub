@@ -60,7 +60,10 @@ function named<T extends { name: string; nameEn: string }>(t: Translator, entry:
 const publicCatalog = () => window.location.pathname.replace(/\/$/, '') === '/lawyers';
 const publicHelp = () => window.location.pathname.replace(/\/$/, '') === '/help';
 const settingsPath = () => window.location.pathname.replace(/\/$/, '') === '/settings';
-const entryPage = () => publicCatalog() ? 'catalog' : publicHelp() ? 'help' : settingsPath() ? 'settings' : 'home';
+const privatePages = ['account', 'client-bookings', 'schedule', 'professional', 'application', 'notifications', 'admin'] as const;
+const profileId = () => Number(location.pathname.match(/^\/lawyers\/(\d+)\/?$/)?.[1]);
+const entryPage = () => privatePages.find(name => location.pathname === '/' + name) ??
+  (profileId() ? 'profile' : publicCatalog() ? 'catalog' : publicHelp() ? 'help' : settingsPath() ? 'settings' : 'home');
 const readFilter = (key: string) => new URLSearchParams(window.location.search).get(key) ?? '';
 function readCatalogPage() {
   const value = Number(readFilter('page'));
@@ -122,6 +125,21 @@ function BookingDetailsDialog({ titleId, closeLabel, onClose, children }: {
   </dialog>;
 }
 
+function deadline(record: Booking, userId?: number) {
+  const move = record.reschedules[0];
+  const repeat = record.repeatRequests[0];
+  if (record.status === 'PENDING' && record.clientId !== userId) return Date.parse(record.expiresAt);
+  if (move?.status === 'PENDING' && move.initiatorId !== userId) return Date.parse(move.expiresAt);
+  if (repeat?.status === 'PENDING' && repeat.initiatorId !== userId && repeat.expiresAt) return Date.parse(repeat.expiresAt);
+  if ((repeat?.status === 'NEEDS_DURATION' && record.clientId !== userId) ||
+      (repeat?.status === 'NEEDS_SLOT' && repeat.initiatorId === userId)) return 0;
+  return Infinity;
+}
+function remaining(value: string, t: Translator) {
+  const minutes = Math.max(0, Math.ceil((Date.parse(value) - Date.now()) / 60000));
+  return Math.floor(minutes / 60) + t(' год ', ' h ') + minutes % 60 + t(' хв', ' min');
+}
+
 function App() {
   const [language, setLanguage] = useState<Language>(() => {
     try { return localStorage.getItem(languagePreference) === 'en' ? 'en' : 'uk'; }
@@ -155,6 +173,9 @@ function App() {
   const [lawyer, setLawyer] = useState<Lawyer | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [afterAuth, setAfterAuth] = useState<'book' | 'application' | 'settings' | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [queue, setQueue] = useState('all');
+  const [clientSearch, setClientSearch] = useState('');
   const [query, setQuery] = useState(() => readFilter('q'));
   const [catalogPage, setCatalogPage] = useState(readCatalogPage);
   const [catalogSort, setCatalogSort] = useState(() => readCatalogSort());
@@ -176,7 +197,12 @@ function App() {
   const [cancelId, setCancelId] = useState<number | null>(null);
   const [moving, setMoving] = useState<Booking | null>(null);
   const [repeatId, setRepeatId] = useState<number | null>(null);
-  const [accountView, setAccountView] = useState<'list' | 'calendar'>('list');
+  const [accountView, setAccountView] = useState<'list' | 'calendar'>(() => readFilter('view') === 'calendar' ? 'calendar' : 'list');
+  function changeAccountView(view: 'list' | 'calendar') {
+    if (view === accountView) return;
+    history.pushState(null, '', view === 'calendar' ? '/account?view=calendar' : '/account');
+    setAccountView(view);
+  }
   const bookingReturnPage = useRef<'account' | 'client-bookings'>('account');
   const [highlighted, setHighlighted] = useState<number | null>(null);
   const bookingTitle = page === 'repeat' ? t('Повторна консультація', 'Follow-up consultation') :
@@ -227,18 +253,16 @@ function App() {
     return messages[code] || t('Не вдалося виконати дію. Спробуйте ще раз.', 'The action failed. Try again.');
   };
   const report = (reason: unknown) => setError(reason instanceof ApiError ? reason.message : 'NETWORK');
-  const go = (next: typeof page) => {
+  const go = (next: typeof page, target = lawyer) => {
     if (isBookingsPage(page) !== isBookingsPage(next)) setRecords(null);
     if (next === 'reschedule' || next === 'repeat') bookingReturnPage.current = page === 'client-bookings' ? 'client-bookings' : 'account';
     setProfileOpen(false);
     setMenuOpen(false); setError(''); setMessage(''); setCancelId(null); setHighlighted(null); setReviewing(false); setHomeProfileId(null); setPage(next);
-    if (next === 'home' && (window.location.pathname !== '/' || window.location.hash)) {
-      window.history.pushState(null, '', '/');
-    }
-    if (next === 'catalog' && !publicCatalog()) window.history.pushState(null, '', '/lawyers');
-    if (next === 'help' && !publicHelp()) window.history.pushState(null, '', '/help');
-    if (next === 'settings' && !settingsPath()) window.history.pushState(null, '', '/settings');
-    if ((next !== 'help' && publicHelp()) || (next !== 'settings' && settingsPath())) window.history.pushState(null, '', '/');
+    const path = next === 'home' ? '/' : next === 'catalog' ? '/lawyers'
+      : next === 'profile' && target ? '/lawyers/' + target.id
+      : ['settings', 'help', ...privatePages].includes(next) ? '/' + next : null;
+    if (path && (location.pathname !== path || (next === 'home' && location.hash))) history.pushState(null, '', path);
+    if (next === 'account' && location.pathname === '/account' && readFilter('view') !== 'calendar') setAccountView('list');
     if (next === 'catalog') setProfiles(null);
     window.scrollTo(0, 0);
   };
@@ -352,7 +376,7 @@ function App() {
     api<Lawyer>(`/lawyers/${homeProfileId}`).then(profile => {
       if (!current) return;
       setLawyer(profile);
-      go('profile');
+      go('profile', profile);
     }).catch(reason => {
       if (current) report(reason);
     }).finally(() => {
@@ -375,7 +399,27 @@ function App() {
     return () => { current = false; };
   }, [page]);
   useEffect(() => {
+    if (!sessionLoaded || !privatePages.some(name => name === page)) return;
+    const restricted = page === 'admin' ? 'ADMIN' : ['schedule', 'professional'].includes(page) ? 'LAWYER'
+      : ['application', 'client-bookings'].includes(page) ? 'CLIENT' : null;
+    if (!user) { setAfterAuth(null); setRegister(false); setPage('auth'); }
+    else if ((restricted && user.role !== restricted) || (user.role === 'ADMIN' && page === 'account')) {
+      go(user.role === 'ADMIN' ? 'admin' : 'account');
+    }
+  }, [page, sessionLoaded, user]);
+  useEffect(() => {
+    const id = profileId();
+    if (page !== 'profile' || !id || lawyer?.id === id) return;
+    let active = true;
+    api<Lawyer>('/lawyers/' + id).then(result => { if (active) setLawyer(result); })
+      .catch(reason => { if (active) report(reason); });
+    return () => { active = false; };
+  }, [page, lawyer]);
+  useEffect(() => {
     const restoreSearch = () => {
+      setHighlighted(null); setCancelId(null); setReviewing(false);
+      setAccountView(readFilter('view') === 'calendar' ? 'calendar' : 'list');
+      if (profileId()) setLawyer(null);
       setQuery(readFilter('q')); setArea(readFilter('area')); setFormat(readFilter('format')); setService(readFilter('service'));
       setCatalogPage(readCatalogPage());
       setCatalogSort(readCatalogSort());
@@ -394,21 +438,20 @@ function App() {
     if (catalogPage > 1) params.set('page', String(catalogPage));
     window.history.replaceState(null, '', '/lawyers' + (params.size ? '?' + params : ''));
   }, [page, query, area, format, service, catalogPage, catalogSort]);
+  const slotsPath = page === 'repeat' && moving && repeatId ? `/bookings/${moving.id}/repeat/${repeatId}/slots` :
+    page === 'reschedule' && moving ? `/bookings/${moving.id}/reschedule-slots` : `/offers/${offer?.id}/slots`;
   useEffect(() => {
     let current = true;
     if ((page === 'book' || page === 'reschedule' || page === 'repeat') && offer && date) {
       setTimes(null);
-      const path = page === 'repeat' && moving && repeatId ? `/bookings/${moving.id}/repeat/${repeatId}/slots` :
-        page === 'reschedule' && moving ? `/bookings/${moving.id}/reschedule-slots` : `/offers/${offer.id}/slots`;
-      api<string[]>(`${path}?date=${encodeURIComponent(date)}`).then(result => {
+      api<string[]>(`${slotsPath}?date=${encodeURIComponent(date)}`).then(result => {
         if (current) setTimes(result);
       }).catch(reason => { if (current) report(reason); });
     }
     return () => { current = false; };
-  }, [page, offer, moving, repeatId, date, refresh]);
+  }, [page, offer, slotsPath, date, refresh]);
   useEffect(() => {
-    if (!isBookingsPage(page)) return;
-    const clientCalendar = user?.role === 'CLIENT';
+    if (!isBookingsPage(page) || !user || user.role === 'ADMIN') return;
     let current = true;
     let fetching = false;
     let loadError: string | undefined;
@@ -432,9 +475,8 @@ function App() {
       }).finally(() => { fetching = false; });
     }
 
-    if (!clientCalendar) setRecords(null);
     fetchRecords();
-    if (!clientCalendar) return () => { current = false; };
+
 
     function refreshWhenVisible() {
       if (document.visibilityState === 'visible') fetchRecords(true);
@@ -448,10 +490,11 @@ function App() {
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       window.removeEventListener('focus', refreshWhenVisible);
     };
-  }, [page, refresh, user?.role]);
+  }, [page, refresh, user?.id, user?.role]);
   useEffect(() => {
     if (user?.role === 'LAWYER' && highlighted && records) {
-      document.getElementById('booking-' + highlighted)?.scrollIntoView({ block: 'center' });
+      const card = document.getElementById('booking-' + highlighted);
+      if (card) { card.scrollIntoView({ block: 'center' }); setHighlighted(null); }
     }
   }, [highlighted, records, accountView, user?.role]);
 
@@ -466,7 +509,9 @@ function App() {
         go('choose-role');
         return;
       }
-      if (afterAuth === 'settings') go('settings');
+      const requested = entryPage();
+      if (!afterAuth && privatePages.some(name => name === requested)) go(requested);
+      else if (afterAuth === 'settings') go('settings');
       else if (account.role === 'ADMIN') go('admin');
       else if (account.role === 'CLIENT' && afterAuth) go(afterAuth);
       else go(account.role === 'LAWYER' && afterAuth === 'application' ? 'professional' : 'account');
@@ -487,13 +532,14 @@ function App() {
     try {
       const path = page === 'repeat' && moving ? `/bookings/${moving.id}/repeat/${repeatId}/slots` :
         page === 'reschedule' && moving ? `/bookings/${moving.id}/reschedule` : '/bookings';
-      await api(path, {
+      const created = await api<{ id: number }>(path, {
         offerId: offer.id,
         startAt: selectedTime,
         ...(page === 'book' && acceptOverlap && error === 'CLIENT_TIME_OVERLAP' ? { acceptClientOverlap: true } : {}),
       });
       const outcome = page === 'repeat' ? 'repeat' : page === 'reschedule' ? 'moved' : 'booked';
       go(page === 'book' ? 'account' : bookingReturnPage.current); setMessage(outcome);
+      if (page === 'book') setHighlighted(created.id);
     } catch (reason) {
       report(reason);
       if (reason instanceof ApiError && reason.message === 'SLOT_TAKEN') {
@@ -507,6 +553,10 @@ function App() {
     setPending(true); setError('');
     try {
       await api(`/bookings/${booking.id}/decision`, { decision: submitter?.value || 'CONFIRMED' });
+      if (submitter?.value === 'CONFIRMED') {
+        if (queue === 'PENDING') setQueue('meeting');
+        setHighlighted(booking.id);
+      }
       setRefresh(value => value + 1);
     } catch (reason) { report(reason); }
     finally { setPending(false); }
@@ -533,14 +583,19 @@ function App() {
   async function bookingAction(path: string, body: object = {}) {
     setPending(true); setError('');
     try {
+      setMessage('');
       await api(path, body);
+      if (path.endsWith('/meeting')) setMessage('meeting');
       setRefresh(value => value + 1);
     } catch (reason) { report(reason); }
     finally { setPending(false); }
   }
 
   function openBooking(id: number) {
-    setAccountView('list'); go('account'); setHighlighted(id);
+    setQueue('all'); setClientSearch('');
+    if (page === 'account' && accountView === 'calendar') changeAccountView('list');
+    else go('account');
+    setHighlighted(id);
   }
 
   function chooseRepeat(record: Booking, proposal: Repeat) {
@@ -599,7 +654,17 @@ function App() {
   const schedulePage = user?.role === 'LAWYER' && page === 'schedule';
   const roleLabel = user?.role === 'ADMIN' ? t('Адміністратор', 'Administrator')
     : user?.role === 'LAWYER' ? t('Юрист', 'Lawyer') : t('Клієнт', 'Client');
-  const accountDetails = isClient ? records?.filter(record => record.id === highlighted) : records;
+  const missing = (r: Booking) => r.status === 'CONFIRMED' && !r.meeting && r.clientId !== user?.id;
+  const needsAction = (r: Booking) => Number.isFinite(deadline(r, user?.id)) || missing(r);
+  const historyItem = (r: Booking) => !['PENDING', 'CONFIRMED'].includes(r.status) &&
+    !['NEEDS_DURATION', 'NEEDS_SLOT', 'PENDING'].includes(r.repeatRequests[0]?.status);
+  const priority = (r: Booking) => Number.isFinite(deadline(r, user?.id)) ? 0 : missing(r) ? 1 : historyItem(r) ? 3 : 2;
+  const accountDetails = isClient ? records?.filter(record => record.id === highlighted) : records?.filter(r => {
+    const match = queue === 'all' || (queue === 'action' && needsAction(r)) || (queue === 'meeting' && missing(r))
+      || (queue === 'history' && historyItem(r)) || r.status === queue;
+    return match && r.client.name.toLowerCase().includes(clientSearch.trim().toLowerCase());
+  }).sort((a, b) => priority(a) - priority(b) || deadline(a, user?.id) - deadline(b, user?.id)
+    || (historyItem(a) ? -1 : 1) * a.startAt.localeCompare(b.startAt));
   const clientDetailsOpen = isBookingsPage(page) && isClient && !!accountDetails?.length;
   function showClientBooking(id: number) {
     setError('');
@@ -669,7 +734,7 @@ function App() {
               go('help');
             }}>{t('Допомога', 'Help')}</a>
             <button type="button" className="quiet sign-out-button" onClick={async () => {
-              try { await api('/logout', {}); setUser(null); go('home'); } catch (reason) { report(reason); }
+              try { await api('/logout', {}); setUser(null); setRecords(null); setQueue('all'); setClientSearch(''); go('home'); } catch (reason) { report(reason); }
             }}>{t('Вийти', 'Sign out')}</button>
           </div>
         </div> :
@@ -682,7 +747,7 @@ function App() {
       <Suspense fallback={<p role="status">{t('Завантаження…', 'Loading…')}</p>}>
       <ScreenHeading screen={page === 'auth' ? `auth-${register}` : page} language={language} />
       {error && !bookingPage && !clientDetailsOpen && <p className="error" role="alert">{errorText(error)}</p>}
-      {message && <p className="feedback" role="status">{message === 'moved'
+      {message && <p className="feedback" role="status">{message === 'meeting' ? t('Дані зустрічі збережено. Клієнту надіслано повідомлення.', 'Meeting details saved. The client has been notified.') : message === 'moved'
         ? t('Пропозицію надіслано. Поточний запис діє до погодження нового часу.', 'Proposal sent. The current booking stays in place until the new time is accepted.')
         : message === 'repeat' ? t('Час повторної консультації зарезервовано до рішення іншого учасника.', 'The follow-up time is held until the other participant decides.')
         : t('Заявку подано. Час зарезервовано до рішення юриста.', 'Request submitted. The time is held pending the lawyer’s decision.')}</p>}
@@ -698,8 +763,11 @@ function App() {
           <p>{t('Порівняйте послуги, ціни й формати консультацій.', 'Compare services, prices and consultation formats.')}</p>
         </header>
         <div className="directory-grid">
-          <aside className="panel directory-filters" aria-labelledby="directory-filters-title">
+          <aside className="panel directory-filters" data-open={filtersOpen} aria-labelledby="directory-filters-title">
             <div className="directory-filter-head">
+              <button className="outline filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>
+                {filtersOpen ? t('Сховати фільтри', 'Hide filters') : t('Фільтри', 'Filters')} ({[area, service, format].filter(Boolean).length})
+              </button>
               <h2 id="directory-filters-title">{t('Фільтри', 'Filters')}</h2>
               {(query || area || service || format) && <button type="button" className="quiet directory-clear" onClick={() => applyCatalogFilters({})}>{t('Скинути фільтри', 'Clear filters')}</button>}
             </div>
@@ -721,7 +789,7 @@ function App() {
           </aside>
           <section className="directory-results" aria-labelledby="directory-results-title">
             <div className="directory-results-head">
-              <h2 id="directory-results-title" ref={catalogResults} tabIndex={-1}>{t('Результати пошуку', 'Search results')}</h2>
+              <h2 id="directory-results-title" ref={catalogResults} tabIndex={-1}>{t('Результати пошуку', 'Search results')}{profiles && ' · ' + shown.length}</h2>
               {profiles && <div className="directory-results-controls">
                 <p className="visually-hidden" aria-live="polite">{t(`Знайдено ${shown.length}`, `${shown.length} found`)}</p>
                 <label>
@@ -769,7 +837,7 @@ function App() {
                       </div>
                       <div className="directory-result-action">
                         <strong>{price(sample.price)}</strong>
-                        <button type="button" className="quiet directory-link" onClick={() => { setLawyer(profile); go('profile'); }}>{t('Профіль', 'View profile')}</button>
+                        <button type="button" className="quiet directory-link" onClick={() => { setLawyer(profile); go('profile', profile); }}>{t('Профіль', 'View profile')}</button>
                       </div>
                     </article>;
                   })}
@@ -792,6 +860,7 @@ function App() {
         <div className="directory-profile-grid">
           <section className="directory-services" aria-labelledby="profile-services-title">
             <h2 id="profile-services-title">{t('Послуги та формати', 'Services and formats')}</h2>
+            {!user && <p>{t('Щоб обрати час, увійдіть або зареєструйтеся. Вибрану послугу буде збережено.', 'Sign in or register to choose a time. Your service selection will be kept.')}</p>}
             {[...profileOffers.values()].map(group => {
               const first = group[0];
               return <article className="panel directory-offer" key={first.id}>
@@ -859,6 +928,7 @@ function App() {
         changeDate={value => {
           setDate(value); setSelectedTime(''); setTimes(null); setError(''); setReviewing(false);
         }}
+        nextDay={async () => (await api<{ date: string | null }>(slotsPath + '?date=' + encodeURIComponent(date) + '&next=1')).date}
         pickTime={value => { setSelectedTime(value); setError(''); }}
         retry={() => { setError(''); setRefresh(value => value + 1); }}
         back={() => go(page === 'book' ? 'profile' : bookingReturnPage.current)}
@@ -896,17 +966,33 @@ function App() {
         </div> : <p role="status">{t('Завантажуємо налаштування…', 'Loading settings…')}</p>}
       </section>}
       {page === 'admin' && user?.role === 'ADMIN' && <Administration {...workspace} />}
-      {isBookingsPage(page) && <section className={isClient ? 'stack workspace-page client-bookings' : 'stack workspace-page'}>
+      {isBookingsPage(page) && user && user.role !== 'ADMIN' && <section className={isClient ? 'stack workspace-page client-bookings' : 'stack workspace-page'}>
         {clientCalendarPage ? <h1 className="visually-hidden">{t('Календар записів', 'Booking calendar')}</h1> : isClient ?
           <div className="page-head"><h1>{t('Мої записи', 'My bookings')}</h1></div> :
           <div className="page-head"><h1>{t('Заявки на консультації', 'Consultation requests')}</h1></div>}
+        {isClient && <div className="workspace-tabs" role="group" aria-label={t('Мої записи', 'My bookings')}>
+          <button className="outline" aria-pressed={clientCalendarPage} onClick={() => go('account')}>{t('Календар', 'Calendar')}</button>
+          <button className="outline" aria-pressed={!clientCalendarPage} onClick={() => go('client-bookings')}>{t('Список', 'List')}</button>
+        </div>}
         {user?.role === 'LAWYER' && <div className="workspace-tabs" role="group" aria-label={t('Заявки на консультації', 'Consultation requests')}>
-          <button className="outline" aria-pressed={accountView === 'list'} onClick={() => setAccountView('list')}>{t('Список заявок', 'Request list')}</button>
-          <button className="outline" aria-pressed={accountView === 'calendar'} onClick={() => setAccountView('calendar')}>{t('Календар', 'Calendar')}</button>
+          <button className="outline" aria-pressed={accountView === 'list'} onClick={() => changeAccountView('list')}>{t('Список заявок', 'Request list')}</button>
+          <button className="outline" aria-pressed={accountView === 'calendar'} onClick={() => changeAccountView('calendar')}>{t('Календар', 'Calendar')}</button>
         </div>}
         {records === null ? <p role="status">{error ? errorText(error) : t('Завантажуємо записи…', 'Loading bookings…')}</p> :
           user?.role === 'LAWYER' && accountView === 'calendar' ? <Calendar records={records.filter(record => record.clientId !== user.id)} t={t} status={status} open={openBooking} /> :
           <>
+          {!isClient && <div className="ux-filters">
+            <label>{t('Пошук за ім’ям клієнта', 'Search by client name')}
+              <input type="search" value={clientSearch} onChange={e => setClientSearch(e.target.value)} /></label>
+            <label>{t('Показати', 'Show')}
+              <select value={queue} onChange={e => setQueue(e.target.value)}>
+                <option value="all">{t('Усі заявки', 'All requests')}</option>
+                <option value="action">{t('Потребують дії', 'Needs action')} ({records.filter(needsAction).length})</option>
+                <option value="meeting">{t('Без посилання або адреси', 'Missing meeting details')} ({records.filter(missing).length})</option>
+                {['PENDING','CONFIRMED','COMPLETED','CANCELLED','EXPIRED','REJECTED'].map(key => <option key={key} value={key}>{status(key)}</option>)}
+                <option value="history">{t('Історія', 'History')}</option>
+              </select></label>
+          </div>}
           {clientCalendarPage && <ClientCalendar records={records} t={t} status={status} selectedId={highlighted} open={showClientBooking} />}
           {page === 'client-bookings' && isClient && <ClientBookingList records={records} t={t} status={status} format={fmt} open={showClientBooking} />}
           {accountDetails?.length ? <div className={isClient ? 'client-booking-detail-slot' : 'stack account-bookings-list'} role={isClient ? undefined : 'list'}>{accountDetails.map(record => {
@@ -929,7 +1015,10 @@ function App() {
               <div><dt>{t('Вартість', 'Price')}</dt><dd>{price(record.price)}</dd></div>
             </dl>
             {record.previousBookingId && <p>{t('Повторна консультація до запису', 'Follow-up to booking')} #{record.previousBookingId}</p>}
-            {record.status === 'PENDING' && <p>{t('Підтвердження до', 'Confirmation by')} <time dateTime={record.expiresAt}>{time(record.expiresAt, true)}</time></p>}
+            {record.status === 'PENDING' && <p>{t('Підтвердження до', 'Confirmation by')} <time dateTime={record.expiresAt}>{time(record.expiresAt, true)}</time> · {t('Залишилось ', 'Time left ')}{remaining(record.expiresAt, t)}</p>}
+            {record.status === 'CONFIRMED' && !record.meeting && <p className="feedback">{asProvider
+              ? t('Додайте посилання або адресу зустрічі, щоб повідомити клієнта.', 'Add meeting details to notify the client.')
+              : t('Юрист надішле посилання або адресу зустрічі пізніше.', 'The lawyer will send meeting details later.')}</p>}
             {record.meeting && <p>{record.format === 'online' ? <a className="workspace-action-link" href={record.meeting}>{t('Приєднатися до зустрічі', 'Join meeting')}</a> : record.meeting}</p>}
             {record.status === 'CONFIRMED' && asProvider && <details open={!record.meeting}>
               <summary>{t('Дані зустрічі', 'Meeting details')}</summary>
@@ -939,7 +1028,7 @@ function App() {
                 void bookingAction(`/bookings/${record.id}/meeting`, { meeting: data.get('meeting') });
               }}>
                 <label>{record.format === 'online' ? t('Посилання на зустріч', 'Meeting link') : t('Адреса', 'Address')}<input name="meeting" defaultValue={record.meeting ?? (record.format === 'offline' ? record.officeAddress ?? '' : '')} required maxLength={500} /></label>
-                <div><button className="primary" disabled={pending}>{t('Зберегти дані зустрічі', 'Save meeting details')}</button></div>
+                <div><button className="primary" disabled={pending}>{t('Зберегти й повідомити клієнта', 'Save and notify client')}</button></div>
               </form>
             </details>}
             {record.status === 'COMPLETED' && !openRepeat && (asProvider
@@ -1008,14 +1097,14 @@ function App() {
           return isClient
             ? <BookingDetailsDialog key={record.id} titleId={titleId} closeLabel={t('Закрити', 'Close')} onClose={() => {
               setError('');
-              setHighlighted(null);
+              setHighlighted(null); setMessage('');
               setCancelId(null);
             }}>
               {error && <p className="error client-booking-dialog-error" role="alert">{errorText(error)}</p>}
               {details}
             </BookingDetailsDialog>
             : <div className="account-booking-item" role="listitem" key={record.id}>{details}</div>;
-          })}</div> : !isClient && <p className="panel">{t('Заявок поки немає.', 'There are no requests yet.')}</p>}
+          })}</div> : !isClient && <p className="panel">{queue !== 'all' || clientSearch ? t('Заявок за цими умовами не знайдено.', 'No matching requests.') : t('Заявок поки немає.', 'There are no requests yet.')}</p>}
           </>}
         {!isClient && <button type="button" className="outline back" onClick={refreshBookings}>{t('Оновити список', 'Refresh list')}</button>}
       </section>}

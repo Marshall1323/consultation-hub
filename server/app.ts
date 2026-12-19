@@ -101,6 +101,30 @@ async function lockClientCalendar(tx: Prisma.TransactionClient, clientId: number
   await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${clientId} FOR NO KEY UPDATE`;
 }
 
+async function nextAvailableDay(offerId: number, after: string, now: number, duration?: number) {
+  const day = dateForSlots(after, now);
+  if (!day) throw new BadRequestException('INVALID_DATE');
+  const offer = await db.lawyerService.findFirst({ where: { id: offerId, ...(duration === undefined ? activeOffers : {}) } });
+  if (!offer) throw new NotFoundException('OFFER_NOT_FOUND');
+  const start = day.plus({ days: 1 });
+  const end = DateTime.fromMillis(now, { zone }).startOf('day').plus({ days: 31 });
+  if (start >= end) return { date: null };
+  const [hours, exceptions, blocked] = await Promise.all([
+    db.workSchedule.findMany({ where: { lawyerId: offer.lawyerId }, include: { breaks: true } }),
+    db.scheduleException.findMany({ where: { lawyerId: offer.lawyerId, date: {
+      gte: new Date(start.toISODate()!), lt: new Date(end.toISODate()!),
+    } } }),
+    occupiedIntervals(db, { offer: { lawyerId: offer.lawyerId } }, start.toJSDate(), end.toJSDate(), now),
+  ]);
+  for (let cursor = start; cursor < end; cursor = cursor.plus({ days: 1 })) {
+    const date = cursor.toISODate()!;
+    const available = slots(cursor, hours.filter(h => h.weekday === cursor.weekday), duration ?? offer.duration,
+      blocked, now, exceptions.filter(e => e.date.toISOString().slice(0, 10) === date));
+    if (available.length) return { date };
+  }
+  return { date: null };
+}
+
 async function availability(tx: Prisma.TransactionClient, offerId: number, date: string, now: number, bookedDuration?: number) {
   const day = dateForSlots(date, now);
   if (!day) throw new BadRequestException('INVALID_DATE');
@@ -218,9 +242,10 @@ class AuthController {
 @Controller()
 class ScheduleController {
   @Get('offers/:id/slots')
-  async times(@Param('id', ParseIntPipe) id: number, @Query('date') date: string, @Headers('cookie') raw?: string) {
+  async times(@Param('id', ParseIntPipe) id: number, @Query('date') date: string, @Query('next') next: string, @Headers('cookie') raw?: string) {
     const actor = await requireUser(raw);
     if (actor.role !== 'CLIENT') throw new ForbiddenException('CLIENT_ONLY');
+    if (next === '1') return nextAvailableDay(id, date, Date.now());
     return (await availability(db, id, date, Date.now())).times;
   }
 
@@ -350,10 +375,11 @@ class BookingController {
   }
 
   @Get('bookings/:id/reschedule-slots')
-  async rescheduleSlots(@Param('id', ParseIntPipe) id: number, @Query('date') date: string, @Headers('cookie') raw?: string) {
+  async rescheduleSlots(@Param('id', ParseIntPipe) id: number, @Query('date') date: string, @Query('next') next: string, @Headers('cookie') raw?: string) {
     const record = await ownedBooking(db, id, await requireUser(raw));
     const now = Date.now();
     if (record.status !== 'CONFIRMED' || +record.startAt < now + leadTime) throw new ConflictException('CANNOT_RESCHEDULE');
+    if (next === '1') return nextAvailableDay(record.offerId, date, now, (+record.endAt - +record.startAt) / 60000);
     return (await availability(db, record.offerId, date, now, (+record.endAt - +record.startAt) / 60000)).times;
   }
 
@@ -491,10 +517,11 @@ class RepeatController {
 
   @Get('bookings/:id/repeat/:proposalId/slots')
   async repeatSlots(@Param('id', ParseIntPipe) id: number, @Param('proposalId', ParseIntPipe) proposalId: number,
-    @Query('date') date: string, @Headers('cookie') raw?: string) {
+    @Query('date') date: string, @Query('next') next: string, @Headers('cookie') raw?: string) {
     const actor = await requireUser(raw);
     const record = await ownedBooking(db, id, actor);
     const request = await repeatSlotRequest(db, id, proposalId, actor.id);
+    if (next === '1') return nextAvailableDay(record.offerId, date, Date.now(), request.duration);
     return (await availability(db, record.offerId, date, Date.now(), request.duration)).times;
   }
 

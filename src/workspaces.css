@@ -805,3 +805,13 @@ button.client-booking-row {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.ux-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+  align-items: end;
+  scroll-margin-top: 100px;
+}
+.ux-filters :is(input,select,label) { min-width: 0; width: 100%; }
+.ux-pager { display: flex; justify-content: center; align-items: center; gap: 16px; }
