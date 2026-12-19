@@ -10,6 +10,7 @@ import { requireUser, user } from './access';
 import { db } from './db';
 import { invalidatePublicDirectory } from './public-directory-cache';
 
+const databaseStorage = !!process.env.VERCEL || process.env.AVATAR_STORAGE === 'database';
 const avatarDirectory = resolve(process.env.CONSULTSLOT_AVATAR_DIR ?? join('uploads', 'avatars'));
 const avatarRoute = '/api/avatars/';
 const avatarFileName = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.jpg$/;
@@ -24,7 +25,24 @@ async function removeFile(url: string | null) {
 
 type AvatarOwner = Awaited<ReturnType<typeof requireUser>>;
 
-async function updateAvatar(previous: AvatarOwner, avatarUrl: string | null) {
+async function updateAvatar(previous: AvatarOwner, avatarUrl: string | null, jpeg?: Buffer) {
+  if (databaseStorage) {
+    await db.$transaction(async tx => {
+      const result = await tx.user.updateMany({
+        where: { id: previous.id, blocked: false, avatarUrl: previous.avatarUrl },
+        data: { avatarUrl },
+      });
+      if (!result.count) throw new ConflictException('AVATAR_CHANGED');
+      if (avatarUrl && jpeg) await tx.avatarFile.create({
+        data: { filename: avatarUrl.slice(avatarRoute.length), content: new Uint8Array(jpeg) },
+      });
+      if (previous.avatarUrl?.startsWith(avatarRoute)) {
+        await tx.avatarFile.deleteMany({ where: { filename: previous.avatarUrl.slice(avatarRoute.length) } });
+      }
+    });
+    if (previous.role === 'LAWYER') invalidatePublicDirectory();
+    return { avatarUrl };
+  }
   const changed = await db.user.updateMany({
     where: { id: previous.id, blocked: false, avatarUrl: previous.avatarUrl },
     data: { avatarUrl },
@@ -38,6 +56,7 @@ async function updateAvatar(previous: AvatarOwner, avatarUrl: string | null) {
 export async function storeAvatar(owner: AvatarOwner, jpeg: Buffer) {
   const filename = randomUUID() + '.jpg';
   const url = avatarRoute + filename;
+  if (databaseStorage) return updateAvatar(owner, url, jpeg);
   await mkdir(avatarDirectory, { recursive: true });
   await writeFile(join(avatarDirectory, filename), jpeg, { flag: 'wx' });
   try { return await updateAvatar(owner, url); }
@@ -80,13 +99,14 @@ export class AvatarController {
     });
     if (!owner || (!(owner.role === 'LAWYER' && owner.profile) && (await user(raw))?.id !== owner.id))
       throw new NotFoundException();
-    const bytes = await readFile(join(avatarDirectory, filename)).catch(error => {
+    const bytes = databaseStorage ? (await db.avatarFile.findUnique({ where: { filename } }))?.content : await readFile(join(avatarDirectory, filename)).catch(error => {
       if (error.code === 'ENOENT') throw new NotFoundException();
       throw error;
     });
+    if (!bytes) throw new NotFoundException();
     response.setHeader('Cache-Control', 'private, no-cache');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-    return new StreamableFile(bytes, { type: 'image/jpeg' });
+    return new StreamableFile(Buffer.from(bytes), { type: 'image/jpeg' });
   }
 }

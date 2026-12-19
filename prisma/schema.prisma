@@ -60,8 +60,8 @@ model LawyerProfile {
   years        Int
   description  String
   descriptionEn String
-  offers       Offer[]
-  hours        WorkHours[]
+  offers       LawyerService[]
+  hours        WorkSchedule[]
   exceptions   ScheduleException[]
   specialization String @default("")
   specializationEn String @default("")
@@ -92,7 +92,7 @@ model ScheduleException {
   @@index([lawyerId, date])
 }
 
-model Offer {
+model LawyerService {
   id        Int           @id @default(autoincrement())
   lawyerId  Int
   lawyer    LawyerProfile @relation(fields: [lawyerId], references: [id])
@@ -108,9 +108,10 @@ model Offer {
   updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
 
   @@unique([lawyerId, serviceId, format])
+  @@map("Offer")
 }
 
-model WorkHours {
+model WorkSchedule {
   id          Int           @id @default(autoincrement())
   lawyerId    Int
   lawyer      LawyerProfile @relation(fields: [lawyerId], references: [id])
@@ -121,12 +122,13 @@ model WorkHours {
   breaks      ScheduleBreak[]
 
   @@unique([lawyerId, weekday, startMinute])
+  @@map("WorkHours")
 }
 
 model ScheduleBreak {
   id          Int       @id @default(autoincrement())
   hoursId     Int
-  hours       WorkHours @relation(fields: [hoursId], references: [id], onDelete: Cascade)
+  hours       WorkSchedule @relation(fields: [hoursId], references: [id], onDelete: Cascade)
   startMinute Int
   endMinute   Int
 }
@@ -136,7 +138,7 @@ model Booking {
   clientId  Int
   client    User          @relation(fields: [clientId], references: [id])
   offerId   Int
-  offer     Offer         @relation(fields: [offerId], references: [id])
+  offer     LawyerService         @relation(fields: [offerId], references: [id])
   startAt   DateTime      @db.Timestamptz(3)
   endAt     DateTime      @db.Timestamptz(3)
   expiresAt DateTime      @db.Timestamptz(3)
@@ -228,7 +230,7 @@ model Service {
   nameEn String
   description String
   descriptionEn String
-  offers Offer[]
+  offers LawyerService[]
 
   @@unique([categoryId, name])
 }
@@ -300,4 +302,9 @@ model Notification {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([userId, createdAt])
+}
+
+model AvatarFile {
+  filename String @id
+  content  Bytes
 }

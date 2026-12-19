@@ -4,5 +4,5 @@
     "strict": true, "skipLibCheck": true, "jsx": "react-jsx",
     "experimentalDecorators": true, "noEmit": true
   },
-  "include": ["server", "src", "vite.config.ts", "prisma.config.ts"]
+  "include": ["api", "server", "src", "vite.config.ts", "prisma.config.ts"]
 }

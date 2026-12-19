@@ -37,7 +37,7 @@ try {
   assert.ok((await request('/categories')).data.some((row: { id: number }) => row.id === direction.id));
   const applicant = await request('/auth', undefined, { name: 'Новий юрист', email: `demo-${suffix}@example.test`, password: 'CheckedDemo123!', register: true });
   await request('/auth', undefined, { name: 'Duplicate', email: `demo-${suffix}@example.test`, password: 'CheckedDemo123!', register: true }, 409);
-  const originalOffer = await db.offer.findFirstOrThrow({ where: { format: 'online', lawyer: { user: { email: 'olena@consultslot.test' } } }, orderBy: { id: 'asc' } });
+  const originalOffer = await db.lawyerService.findFirstOrThrow({ where: { format: 'online', lawyer: { user: { email: 'olena@consultslot.test' } } }, orderBy: { id: 'asc' } });
   const past = new Date(Date.now() - 172800000);
   const applicantHistory = await db.booking.create({ data: {
     offerId: originalOffer.id, clientId: applicant.data.id, startAt: past, endAt: new Date(+past + 3600000),
@@ -76,14 +76,18 @@ try {
   assert.deepEqual(await bookingIds(), applicantBookingIds, 'Promotion preserves access to existing client appointments');
   const applicantBookingPath = '/bookings/' + applicantBooking.id;
   await request(applicantBookingPath + '/decision', applicant.cookie, { decision: 'CONFIRMED' }, 404);
-  await request(applicantBookingPath + '/decision', lawyer, { decision: 'CONFIRMED' }, 400);
-  await request(applicantBookingPath + '/decision', lawyer, { decision: 'CONFIRMED', meeting: 'http://example.test/no' }, 400);
+  await request(applicantBookingPath + '/decision', lawyer, { decision: 'CONFIRMED' });
+  const confirmations = () => db.notification.count({ where: { bookingId: applicantBooking.id, kind: 'BOOKING_CONFIRMED' } });
+  assert.equal(await confirmations(), 0);
+  await request(applicantBookingPath + '/meeting', lawyer, { meeting: 'http://example.test/no' }, 400);
   const initialMeeting = 'https://example.test/confirmed';
-  await request(applicantBookingPath + '/decision', lawyer, { decision: 'CONFIRMED', meeting: initialMeeting });
+  await request(applicantBookingPath + '/meeting', lawyer, { meeting: initialMeeting }, 204);
+  assert.equal(await confirmations(), 2);
   assert.equal((await request('/bookings', applicant.cookie)).data.find((row: { id: number }) => row.id === applicantBooking.id)?.meeting, initialMeeting);
   const privateMeeting = 'https://example.test/promotion-check';
   await request(applicantBookingPath + '/meeting', applicant.cookie, { meeting: privateMeeting }, 404);
   await request(applicantBookingPath + '/meeting', lawyer, { meeting: privateMeeting }, 204);
+  assert.equal(await confirmations(), 2);
   const applicantRecords = (await request('/bookings', applicant.cookie)).data;
   assert.equal(applicantRecords.find((row: { id: number }) => row.id === applicantBooking.id)?.meeting, privateMeeting);
   await request(applicantBookingPath + '/cancel', applicant.cookie, {}, 204);
@@ -99,7 +103,7 @@ try {
   const applicantRepeatSlots = (await request(applicantRepeatPath + '/' + applicantRepeat.id + '/slots?date=' + applicantBookingDate, applicant.cookie)).data;
   assert.ok(applicantRepeatSlots.length, 'The promoted client can see slots for their follow-up');
 
-  const offlineOffer = await db.offer.findFirstOrThrow({ where: { lawyerId: originalOffer.lawyerId, format: 'offline' } });
+  const offlineOffer = await db.lawyerService.findFirstOrThrow({ where: { lawyerId: originalOffer.lawyerId, format: 'offline' } });
   const offlineSlots = (await request('/offers/' + offlineOffer.id + '/slots?date=' + applicantBookingDate, client)).data;
   const offlineBooking = (await request('/bookings', client, { offerId: offlineOffer.id, startAt: offlineSlots[0] }, 201)).data;
   assert.equal(offlineBooking.meeting, null);
@@ -107,7 +111,24 @@ try {
   await request('/bookings/' + offlineBooking.id + '/decision', lawyer, { decision: 'CONFIRMED' });
   const configuredAddress = (await request('/professional', lawyer)).data.officeAddress;
   assert.ok(configuredAddress);
+  await request('/bookings/' + offlineBooking.id + '/meeting', lawyer, { meeting: configuredAddress }, 204);
   assert.equal((await request('/bookings', client)).data.find((row: { id: number }) => row.id === offlineBooking.id)?.meeting, configuredAddress);
+  const movePath = '/bookings/' + offlineBooking.id + '/reschedule';
+  const moveSlot = (await request(movePath + '-slots?date=' + applicantBookingDate, client)).data.at(-1);
+  assert.ok(moveSlot);
+  const staleMove = (await request(movePath, client, { startAt: moveSlot }, 201)).data;
+  await db.rescheduleRequest.update({ where: { id: staleMove.id }, data: {
+    createdAt: new Date(Date.now() - 25 * 3600000), expiresAt: new Date(Date.now() - 3600000),
+  } });
+  await request(movePath, client, { startAt: moveSlot }, 201);
+  const expiryRecipients = async () => db.notification.findMany({
+    where: { bookingId: offlineBooking.id, kind: 'RESCHEDULE_EXPIRED' }, select: { userId: true },
+  });
+  const recipients = await expiryRecipients();
+  assert.equal(recipients.length, 2);
+  assert.equal(new Set(recipients.map(row => row.userId)).size, 2);
+  await request('/notifications', client);
+  assert.equal((await expiryRecipients()).length, 2);
   await request('/bookings/' + offlineBooking.id + '/cancel', client, {}, 204);
   const declined = (await request('/bookings', client, { offerId: offlineOffer.id, startAt: offlineSlots[0] }, 201)).data;
   await request('/bookings/' + declined.id + '/decision', lawyer, { decision: 'REJECTED' });
@@ -205,7 +226,7 @@ try {
   const competingClient = await request('/auth', undefined, {
     name: 'Клієнт із зайнятим часом', email: 'calendar-' + suffix + '@example.test', password: 'CheckedDemo123!', register: true,
   });
-  const andriiOffer = await db.offer.findFirstOrThrow({ where: { format: 'online', lawyer: { userId: andrii.id } } });
+  const andriiOffer = await db.lawyerService.findFirstOrThrow({ where: { format: 'online', lawyer: { userId: andrii.id } } });
   const busyClient = competingClient.cookie!;
   const offerSlots = async (id: number, day: string): Promise<string[]> =>
     (await request('/offers/' + id + '/slots?date=' + day, busyClient)).data;

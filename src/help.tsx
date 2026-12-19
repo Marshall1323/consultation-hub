@@ -49,7 +49,7 @@ export function Help({ t }: { t: Translate }) {
         ]],
         [t('Опрацювати заявку на консультацію', 'Review a consultation request'), [
           t('Відкрийте «Заявки» й знайдіть запис у списку або календарі. Перевірте дані клієнта, послугу, формат і час.', 'Open Requests and find the booking in the list or calendar. Review the client, service, format and time.'),
-          t('Щоб підтвердити онлайн-запис, введіть окреме HTTPS-посилання на зустріч. Для очної консультації перевірте адресу прийому або введіть її, якщо поле порожнє. Натисніть «Підтвердити». Щоб відмовити, натисніть «Відхилити».', 'To confirm an online booking, enter a separate HTTPS meeting link. For an in-person appointment, check the office address or enter it if the field is empty. Select Confirm. To decline the request, select Decline.'),
+          t('Натисніть «Підтвердити» або «Відхилити». Після підтвердження збережіть HTTPS-посилання або адресу зустрічі, щоб клієнт отримав повідомлення.', 'Select Confirm or Decline. After confirming, save the HTTPS link or meeting address to notify the client.'),
           t('Щоб змінити посилання або адресу в підтвердженому записі, відкрийте «Дані зустрічі», внесіть зміни й натисніть «Зберегти дані зустрічі».', 'To change the link or address for a confirmed booking, open Meeting details, update the information and select Save meeting details.'),
         ]],
       ],

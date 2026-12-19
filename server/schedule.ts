@@ -30,7 +30,7 @@ async function profileId(userId: number) {
 export async function getSchedule(userId: number) {
   const lawyerId = await profileId(userId);
   const [hours, exceptions] = await Promise.all([
-    db.workHours.findMany({ where: { lawyerId }, include: { breaks: { orderBy: { startMinute: 'asc' } } }, orderBy: [{ weekday: 'asc' }, { startMinute: 'asc' }] }),
+    db.workSchedule.findMany({ where: { lawyerId }, include: { breaks: { orderBy: { startMinute: 'asc' } } }, orderBy: [{ weekday: 'asc' }, { startMinute: 'asc' }] }),
     db.scheduleException.findMany({ where: { lawyerId }, orderBy: [{ date: 'asc' }, { startMinute: 'asc' }] }),
   ]);
   return { hours, exceptions };
@@ -48,13 +48,13 @@ export async function saveHours(userId: number, body: Record<string, unknown>) {
   const lawyerId = await profileId(userId);
   return db.$transaction(async tx => {
     await lockLawyer(tx, lawyerId);
-    if (id && !await tx.workHours.findFirst({ where: { id, lawyerId } })) throw new NotFoundException('SCHEDULE_NOT_FOUND');
-    const existing = await tx.workHours.findMany({ where: { lawyerId, weekday, ...(id ? { id: { not: id } } : {}) } });
+    if (id && !await tx.workSchedule.findFirst({ where: { id, lawyerId } })) throw new NotFoundException('SCHEDULE_NOT_FOUND');
+    const existing = await tx.workSchedule.findMany({ where: { lawyerId, weekday, ...(id ? { id: { not: id } } : {}) } });
     if (existing.some(row => overlaps({ start: row.startMinute, end: row.endMinute }, { start: startMinute, end: endMinute })))
       throw new ConflictException('HOURS_OVERLAP');
     const data = { weekday, startMinute, endMinute, step };
-    return id ? tx.workHours.update({ where: { id }, data: { ...data, breaks: { deleteMany: {}, create: breaks } } })
-      : tx.workHours.create({ data: { ...data, lawyerId, breaks: { create: breaks } } });
+    return id ? tx.workSchedule.update({ where: { id }, data: { ...data, breaks: { deleteMany: {}, create: breaks } } })
+      : tx.workSchedule.create({ data: { ...data, lawyerId, breaks: { create: breaks } } });
   });
 }
 
@@ -81,7 +81,7 @@ export async function deleteScheduleEntry(userId: number, id: number, exception:
   return db.$transaction(async tx => {
     await lockLawyer(tx, lawyerId);
     const where = { id, lawyerId };
-    const result = exception ? await tx.scheduleException.deleteMany({ where }) : await tx.workHours.deleteMany({ where });
+    const result = exception ? await tx.scheduleException.deleteMany({ where }) : await tx.workSchedule.deleteMany({ where });
     if (!result.count) throw new NotFoundException('SCHEDULE_NOT_FOUND');
   });
 }

@@ -42,8 +42,9 @@ assert.ok(!stillFree.includes(first[0]));
 const professional = await (await call('/professional', { session: lawyer })).json();
 const meeting = reservation.format === 'online' ? 'https://example.test/consultation' : professional.officeAddress;
 assert.equal((await call(`/bookings/${reservation.id}/decision`, {
-  session: lawyer, body: { decision: 'CONFIRMED', meeting },
+  session: lawyer, body: { decision: 'CONFIRMED' },
 })).status, 200);
+assert.equal((await post(`/bookings/${reservation.id}/meeting`, lawyer, { meeting })).status, 204);
 const mine = await myBookings();
 assert.equal(mine.find(entry => entry.id === reservation.id).meeting, meeting);
 assert.equal(mine.find(entry => entry.id === reservation.id).status, 'CONFIRMED');

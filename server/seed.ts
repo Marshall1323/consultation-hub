@@ -62,7 +62,7 @@ try {
           where: { id: profile.id },
           data: { officeAddress: record.officeAddress, formats: [...new Set([...profile.formats, 'offline'])] },
         });
-        await tx.offer.createMany({ skipDuplicates: true, data: [{
+        await tx.lawyerService.createMany({ skipDuplicates: true, data: [{
           lawyerId: profile.id, serviceId: service.id, name: record.service, nameEn: record.serviceEn,
           format: 'offline', duration: record.duration, price: record.price,
         }] });

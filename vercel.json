@@ -1,0 +1,16 @@
+{
+  "framework": null,
+  "buildCommand": "npm run generate",
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/internal/settle",
+      "schedule": "* * * * *"
+    }
+  ]
+}

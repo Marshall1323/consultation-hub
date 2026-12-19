@@ -182,7 +182,7 @@ export class DirectoryController {
       await lockLawyer(tx, profile.id);
       const service = await tx.service.findFirst({ where: { id: int(body.serviceId, 1, 2147483647), category: { active: true } } });
       if (!service) throw new NotFoundException('SERVICE_UNAVAILABLE');
-      return tx.offer.createMany({ data: formats(body).map(format => ({
+      return tx.lawyerService.createMany({ data: formats(body).map(format => ({
         lawyerId: profile.id, serviceId: service.id, name: service.name, nameEn: service.nameEn, ...terms(body), format,
       })) });
     }));
@@ -196,7 +196,7 @@ export class DirectoryController {
     const result = await db.$transaction(async tx => {
       const profile = await lawyerProfile(tx, actor.id);
       await lockLawyer(tx, profile.id);
-      const updated = await tx.offer.updateMany({ where: { id, lawyerId: profile.id }, data: { ...terms(body), active: enabled(body.active) } });
+      const updated = await tx.lawyerService.updateMany({ where: { id, lawyerId: profile.id }, data: { ...terms(body), active: enabled(body.active) } });
       if (!updated.count) throw new NotFoundException('OFFER_NOT_FOUND');
       return updated;
     });
@@ -252,7 +252,7 @@ export class DirectoryController {
         const service = await tx.service.upsert({
           where: { categoryId_name: { categoryId, name } }, create: { categoryId, name, nameEn, description, descriptionEn }, update: {},
         });
-        await tx.offer.createMany({ data: application.formats.map(format => ({
+        await tx.lawyerService.createMany({ data: application.formats.map(format => ({
           lawyerId, serviceId: service.id, name, nameEn: service.nameEn, duration, price, format,
         })), skipDuplicates: true });
       }

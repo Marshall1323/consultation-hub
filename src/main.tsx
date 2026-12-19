@@ -504,10 +504,9 @@ function App() {
   async function decide(event: React.FormEvent<HTMLFormElement>, booking: Booking) {
     event.preventDefault();
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
-    const fields = new FormData(event.currentTarget);
     setPending(true); setError('');
     try {
-      await api(`/bookings/${booking.id}/decision`, { decision: submitter?.value || 'CONFIRMED', meeting: fields.get('meeting') });
+      await api(`/bookings/${booking.id}/decision`, { decision: submitter?.value || 'CONFIRMED' });
       setRefresh(value => value + 1);
     } catch (reason) { report(reason); }
     finally { setPending(false); }
@@ -932,14 +931,14 @@ function App() {
             {record.previousBookingId && <p>{t('Повторна консультація до запису', 'Follow-up to booking')} #{record.previousBookingId}</p>}
             {record.status === 'PENDING' && <p>{t('Підтвердження до', 'Confirmation by')} <time dateTime={record.expiresAt}>{time(record.expiresAt, true)}</time></p>}
             {record.meeting && <p>{record.format === 'online' ? <a className="workspace-action-link" href={record.meeting}>{t('Приєднатися до зустрічі', 'Join meeting')}</a> : record.meeting}</p>}
-            {record.status === 'CONFIRMED' && asProvider && <details>
+            {record.status === 'CONFIRMED' && asProvider && <details open={!record.meeting}>
               <summary>{t('Дані зустрічі', 'Meeting details')}</summary>
               <form className="stack details-body workspace-form" onSubmit={event => {
                 event.preventDefault();
                 const data = new FormData(event.currentTarget);
                 void bookingAction(`/bookings/${record.id}/meeting`, { meeting: data.get('meeting') });
               }}>
-                <label>{record.format === 'online' ? t('Посилання на зустріч', 'Meeting link') : t('Адреса', 'Address')}<input name="meeting" defaultValue={record.meeting ?? ''} required maxLength={500} /></label>
+                <label>{record.format === 'online' ? t('Посилання на зустріч', 'Meeting link') : t('Адреса', 'Address')}<input name="meeting" defaultValue={record.meeting ?? (record.format === 'offline' ? record.officeAddress ?? '' : '')} required maxLength={500} /></label>
                 <div><button className="primary" disabled={pending}>{t('Зберегти дані зустрічі', 'Save meeting details')}</button></div>
               </form>
             </details>}
@@ -1001,7 +1000,7 @@ function App() {
               </div> : <button className="quiet" onClick={() => setCancelId(record.id)}>{t('Скасувати запис', 'Cancel booking')}</button>}
             </div>}
             {record.status === 'PENDING' && asProvider && <form className="stack workspace-form workspace-record-actions" onSubmit={event => decide(event, record)}>
-              <ConfirmationMeetingField booking={record} t={t} />
+              <p>{t('Після підтвердження вкажіть посилання або адресу зустрічі.', 'After confirming, enter the meeting link or address.')}</p>
               <div className="actions"><button className="primary" value="CONFIRMED" disabled={pending}>{t('Підтвердити', 'Confirm')}</button>
                 <button className="outline" value="REJECTED" formNoValidate disabled={pending}>{t('Відхилити', 'Decline')}</button></div>
             </form>}
